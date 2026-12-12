@@ -44,6 +44,21 @@ def complete_report(result: subprocess.CompletedProcess[str]) -> dict:
     return report
 
 
+def assert_partial_report(result: subprocess.CompletedProcess[str]) -> None:
+    assert result.returncode != 0, result.stdout
+    assert result.stdout.strip(), result.stderr
+    report = json.loads(result.stdout)
+    assert report["coverage"] == "partial"
+    assert isinstance(report["changes"], list)
+    assert report["gate"] in (None, "HUMAN_GATE", "BLOCKED")
+    diagnostics = report["diagnostics"]
+    assert isinstance(diagnostics, list)
+    assert any(
+        isinstance(item, str) and item.strip() or isinstance(item, dict) and item
+        for item in diagnostics
+    ), diagnostics
+
+
 def column_changes(report: dict) -> Counter:
     # The contract specifies the meaning of a PG type, not its alias spelling.
     def pg_type(value: str | None) -> str | None:
@@ -134,11 +149,22 @@ def test_unusable_structure_cannot_report_clean_equality(
     footer = dump.index("--\n-- PostgreSQL database dump complete")
     bad.write_text(dump[:footer] + extra_sql + "\n\n" + dump[footer:], encoding="utf-8")
     before, after = (bad, BEFORE) if bad_side == "before" else (BEFORE, bad)
-    result = compare(tmp_path, before, after)
-    assert result.returncode != 0, result.stdout
-    report = json.loads(result.stdout)
-    assert report["coverage"] == "partial"
-    assert isinstance(report["changes"], list)
-    assert report["gate"] in (None, "HUMAN_GATE", "BLOCKED")
-    diagnostics = report["diagnostics"]
-    assert isinstance(diagnostics, list) and any(diagnostics), diagnostics
+    assert_partial_report(compare(tmp_path, before, after))
+
+
+@pytest.mark.parametrize("variant", ["bare-table", "missing-footer", "missing-version", "wrong-major"])
+def test_valid_table_sql_needs_a_complete_pg17_dump_envelope(tmp_path: Path, variant: str) -> None:
+    """Parsing the same complete CREATE TABLE on both sides cannot establish dump coverage."""
+    dump = BEFORE.read_text(encoding="utf-8")
+    table = dump.index("CREATE TABLE public.samples")
+    footer = dump.index("--\n-- PostgreSQL database dump complete")
+    variants = {
+        "bare-table": dump[table:footer],
+        "missing-footer": dump[:footer],
+        "missing-version": "".join(line for line in dump.splitlines(keepends=True)
+                                   if not line.startswith("-- Dumped ")),
+        "wrong-major": dump.replace("version 17.", "version 16."),
+    }
+    fragment = tmp_path / "fragment.sql"
+    fragment.write_text(variants[variant], encoding="utf-8")
+    assert_partial_report(compare(tmp_path, BEFORE, fragment))
