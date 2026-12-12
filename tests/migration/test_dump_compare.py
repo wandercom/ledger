@@ -1,0 +1,74 @@
+"""Normative CLI checks for the Factory ledger-polyglot compare contract."""
+
+import json
+import os
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+
+DUMPS = Path(__file__).with_name("compare_dumps")
+BEFORE = DUMPS / "before.sql"
+AFTER = DUMPS / "after.sql"
+SOURCE = Path(__file__).resolve().parents[2] / "src"
+
+
+def compare(directory: Path, before: Path, after: Path, *options: str):
+    # Invoke the manifest's entry point in a fresh working directory and home.
+    # File errors from test setup must never count as expected CLI refusals.
+    assert before.is_file() and after.is_file(), "Run generate_compare_dumps.py first"
+    return subprocess.run(
+        [sys.executable, "-c", "from cli.cli import cli_main; cli_main(prog_name='ledger')",
+         "--format", "json", "migrate", "compare", str(before), str(after), *options],
+        cwd=directory,
+        env={"HOME": str(directory), "PATH": os.defpath, "PYTHONPATH": str(SOURCE),
+             "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"},
+        capture_output=True, text=True, timeout=20,
+    )
+
+
+def complete_report(result: subprocess.CompletedProcess[str]) -> dict:
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    report = json.loads(result.stdout)
+    assert report["coverage"] == "complete"
+    assert report["gate"] in (None, "HUMAN_GATE", "BLOCKED")
+    assert isinstance(report["diagnostics"], list)
+    assert isinstance(report["changes"], list)
+    return report
+
+
+def column_changes(report: dict) -> Counter:
+    # The contract specifies the meaning of a PG type, not its alias spelling.
+    def pg_type(value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = value.lower()
+        return {"int": "integer", "int4": "integer", "int8": "bigint"}.get(name, name)
+
+    return Counter(
+        (row["operation"], row["table"].removeprefix("public."), row["column"],
+         pg_type(row.get("old_type")), pg_type(row.get("new_type")))
+        for row in report["changes"]
+    )
+
+
+# Applying the three ALTER TABLE statements in the producer to its CREATE
+# TABLE gives precisely this multiset. id remains an integer throughout.
+EXPECTED = Counter([
+    ("DROP_COLUMN", "samples", "audit_note", "text", None),
+    ("ALTER_COLUMN", "samples", "reading", "integer", "bigint"),
+    ("ADD_COLUMN", "samples", "label", None, "text"),
+])
+
+
+def test_reports_each_changed_column_and_both_type_endpoints(tmp_path: Path) -> None:
+    """Catches dropped, duplicated or reversed edits, including spurious edits to id."""
+    report = complete_report(compare(tmp_path, BEFORE, AFTER))
+    assert column_changes(report) == EXPECTED
+
+
+def test_same_supported_dump_has_no_structural_changes(tmp_path: Path) -> None:
+    """A clean identical pair must not inherit changes from a canned report."""
+    report = complete_report(compare(tmp_path, BEFORE, BEFORE))
+    assert report["changes"] == []
