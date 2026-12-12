@@ -225,6 +225,7 @@ custom_annotations:
 | `ledger schema validate` | Validate all registered schemas |
 | `ledger schema infer <backend_id> [--output path] [--confidence]` | Infer schema from live backend introspection |
 | `ledger migrate plan <component_id> <sql_path>` | Create a migration plan from SQL |
+| `ledger migrate compare BEFORE.sql AFTER.sql [--schema FILE ...]` | Compare columns in two PostgreSQL 17 schema dumps |
 | `ledger migrate approve <plan_id> --review <ref>` | Approve a pending migration plan |
 | `ledger export --format <fmt> [--component <id>]` | Export contracts (pact, arbiter, baton, sentinel, retention) |
 | `ledger builtins list` | Show all built-in annotations with propagation rules |
@@ -232,6 +233,56 @@ custom_annotations:
 | `ledger builtins stripe` | Show Stripe-specific built-in annotations |
 | `ledger mock <backend_id> <table> [--count N] [--seed N]` | Generate mock data |
 | `ledger serve` | Start the Ledger API server |
+
+### Comparing PostgreSQL schema dumps
+
+Use PostgreSQL 17's `pg_dump` against approved source snapshots. Select the
+same plain public table in both. For example, given two disposable databases
+containing a synthetic table called `public.example_events`, run the following commands.
+
+```bash
+pg_dump --format=plain --encoding=UTF8 --schema-only --no-owner --no-privileges \
+  --table=public.example_events --file=before.sql example_before
+pg_dump --format=plain --encoding=UTF8 --schema-only --no-owner --no-privileges \
+  --table=public.example_events --file=after.sql example_after
+ledger --format json migrate compare before.sql after.sql --schema example_events.yaml
+```
+
+The comparison itself reads only local files and writes its report to stdout.
+Omit `--schema` for a structural comparison. To supply policy, use the Ledger
+YAML format above with `name: example_events`. Fields bind by table and column
+name. A file may describe a subset of the columns. Repeat `--schema` once per
+additional table.
+
+Keep the dump header, the `Dumped by pg_dump version 17...` comment, and the
+completion footer in each file. Ledger checks these markers in order to identify
+the expected format. Source approval and authenticity must be established
+separately. A standalone table declaration or a dump missing its footer yields
+partial coverage even if every SQL statement in the file parses.
+
+The parser accepts schema-qualified `CREATE TABLE public.<name>` statements
+with simple lowercase, unquoted identifiers, full-line dump comments, the
+standard UTF-8 or SQL_ASCII heap dump settings, and paired psql restriction markers. Column
+types include integer sizes, text, boolean, UUID, bytea, JSON/JSONB, floating
+point, numeric (including precision and scale), character lengths, date, and
+time or timestamp with or without time zone. Columns may specify `NOT NULL`.
+Changing that constraint on an existing column is outside the comparison's
+scope. Defaults, keys, indexes, user types, other objects, data statements,
+and additional DDL cause the whole comparison to return partial coverage.
+
+Each change gives the table, column and old and new declared types. A missing
+side is JSON `null`. Column order is outside the scope. A renamed column appears
+as a drop and an addition. The advisory gate is `BLOCKED` for a supplied audit
+field drop or type change, or an immutable field type change. Other changes
+return `HUMAN_GATE`. A type change alone cannot establish encryption removal.
+The dumps provide no row data, component access declarations, or evidence about
+locks, dependencies outside the selection, or deployment safety.
+
+Exit 0 means the comparison completed within the supported scope, including
+when the advisory gate is `BLOCKED`. Equal column names and types produce an
+empty change list and a null gate. Invalid, ambiguous, or unsupported input
+produces `coverage: partial`, a diagnostic, and a nonzero exit. The command
+creates no plan or approval and applies no SQL.
 
 ### Schema Inference
 
