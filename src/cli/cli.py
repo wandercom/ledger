@@ -26,7 +26,7 @@ import inference
 
 
 def __getattr__(name: str) -> ModuleType:
-    """Load the optional mock and API stacks only when their commands need them."""
+    """Supply the default dispatcher when the command module has no override."""
     if name in {"mock", "api"}:
         return import_module(name)
     raise AttributeError(name)
@@ -740,7 +740,7 @@ def cmd_mock(ctx, backend_id, table, count, seed, purpose):
     cli_ctx = ctx.obj["cli_ctx"]
     try:
         require_config(cli_ctx)
-        from cli import mock
+        from .cli import mock
 
         data = mock.generate_mock_data(
             cli_ctx.config, backend_id, table, count, seed, purpose
@@ -766,7 +766,7 @@ def cmd_serve(ctx):
     cli_ctx = ctx.obj["cli_ctx"]
     try:
         require_config(cli_ctx)
-        from cli import api
+        from .cli import api
 
         api.start_server(cli_ctx.config)
     except LedgerError as e:
