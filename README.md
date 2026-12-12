@@ -254,6 +254,12 @@ YAML format above with `name: example_events`. Fields bind by table and column
 name. A file may describe a subset of the columns. Repeat `--schema` once per
 additional table.
 
+Keep the dump header, the `Dumped by pg_dump version 17...` comment, and the
+completion footer in each file. Ledger checks these markers in order to identify
+the expected format. Source approval and authenticity must be established
+separately. A standalone table declaration or a dump missing its footer yields
+partial coverage even if every SQL statement in the file parses.
+
 The parser accepts schema-qualified `CREATE TABLE public.<name>` statements
 with simple lowercase, unquoted identifiers, full-line dump comments, the
 standard UTF-8 or SQL_ASCII heap dump settings, and paired psql restriction markers. Column
