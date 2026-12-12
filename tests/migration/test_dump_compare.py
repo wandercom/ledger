@@ -22,6 +22,11 @@ def compare(
     # Invoke the manifest's entry point in a fresh working directory and home.
     # File errors from test setup must never count as expected CLI refusals.
     assert before.is_file() and after.is_file(), "Run generate_compare_dumps.py first"
+    for artifact in (before, after):
+        if artifact.parent == DUMPS:
+            (directory / artifact.name).write_bytes(artifact.read_bytes())
+    before = directory / before.name
+    after = directory / after.name
     assert (SOURCE / "cli").is_dir(), "Run with the candidate checkout's src/cli package"
     return subprocess.run(
         [sys.executable, "-c",
@@ -95,6 +100,20 @@ def test_same_supported_dump_has_no_structural_changes(tmp_path: Path) -> None:
     assert report["changes"] == []
 
 
+def samples_policy(protected_column: str, annotation: str) -> dict:
+    fields = [
+        {
+            "name": name,
+            "field_type": field_type,
+            "classification": "PUBLIC",
+            "nullable": True,
+            "annotations": [{"name": annotation}] if name == protected_column else [],
+        }
+        for name, field_type in (("id", "integer"), ("audit_note", "text"), ("reading", "integer"))
+    ]
+    return {"name": "samples", "version": 1, "fields": fields}
+
+
 @pytest.mark.parametrize(
     ("protected_column", "annotation", "blocked"),
     [
@@ -108,25 +127,36 @@ def test_gate_applies_to_the_annotated_column_and_operation(
     tmp_path: Path, protected_column: str, annotation: str, blocked: bool,
 ) -> None:
     """Each blocked case has just one violation. Marking id must leave the edits unblocked."""
-    fields = [
-        {
-            "name": name,
-            "field_type": field_type,
-            "classification": "PUBLIC",
-            "nullable": True,
-            "annotations": [{"name": annotation}] if name == protected_column else [],
-        }
-        for name, field_type in (("id", "integer"), ("audit_note", "text"), ("reading", "integer"))
-    ]
     policy = tmp_path / "samples.yaml"
-    policy.write_text(yaml.safe_dump({"name": "samples", "version": 1, "fields": fields}),
-                      encoding="utf-8")
+    policy.write_text(yaml.safe_dump(samples_policy(protected_column, annotation)), encoding="utf-8")
+    expected_files = {path.name: path.read_bytes() for path in (BEFORE, AFTER, policy)}
     report = complete_report(compare(tmp_path, BEFORE, AFTER, "--schema", str(policy)))
     assert column_changes(report) == EXPECTED
     if blocked:
         assert report["gate"] == "BLOCKED"
     else:
         assert report["gate"] in (None, "HUMAN_GATE")
+    # Compare is advisory. A persisted plan, approval, or state directory would
+    # add a workspace entry. Rewriting a dump in place would change its bytes.
+    assert {entry.name for entry in tmp_path.iterdir()} == set(expected_files)
+    for name, original in expected_files.items():
+        assert (tmp_path / name).read_bytes() == original, name
+
+
+@pytest.mark.parametrize("binding", ["missing-table", "missing-field", "conflicting-field"])
+def test_supplied_policy_requires_a_unique_binding(tmp_path: Path, binding: str) -> None:
+    """Guessing the target or selecting one of two conflicting field definitions is unsafe."""
+    schema = samples_policy("reading", "immutable")
+    reading = next(field for field in schema["fields"] if field["name"] == "reading")
+    if binding == "missing-table":
+        schema["name"] = "archived_samples"
+    elif binding == "missing-field":
+        reading["name"] = "archived_reading"
+    else:
+        schema["fields"].append({**reading, "field_type": "text", "annotations": []})
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    assert_partial_report(compare(tmp_path, BEFORE, AFTER, "--schema", str(policy)))
 
 
 @pytest.mark.parametrize(
