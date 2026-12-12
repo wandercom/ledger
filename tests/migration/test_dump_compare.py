@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 DUMPS = Path(__file__).with_name("compare_dumps")
 BEFORE = DUMPS / "before.sql"
@@ -23,7 +24,8 @@ def compare(
     assert before.is_file() and after.is_file(), "Run generate_compare_dumps.py first"
     assert (SOURCE / "cli").is_dir(), "Run with the candidate checkout's src/cli package"
     return subprocess.run(
-        [sys.executable, "-c", "from cli.cli import cli_main; cli_main(prog_name='ledger')",
+        [sys.executable, "-c",
+         "import sys; from cli.cli import cli_main; sys.argv[0] = 'ledger'; sys.exit(cli_main())",
          "--format", "json", "migrate", "compare", str(before), str(after), *options],
         cwd=directory,
         env={"HOME": str(directory), "PATH": os.defpath, "PYTHONPATH": str(SOURCE),
@@ -76,6 +78,40 @@ def test_same_supported_dump_has_no_structural_changes(tmp_path: Path) -> None:
     """A clean identical pair must not inherit changes from a canned report."""
     report = complete_report(compare(tmp_path, BEFORE, BEFORE))
     assert report["changes"] == []
+
+
+@pytest.mark.parametrize(
+    ("protected_column", "annotation", "blocked"),
+    [
+        pytest.param("id", "immutable", False, id="protected-column-unchanged"),
+        pytest.param("audit_note", "audit_field", True, id="C004-audit-drop"),
+        pytest.param("reading", "audit_field", True, id="C004-audit-type-change"),
+        pytest.param("reading", "immutable", True, id="C005-immutable-type-change"),
+    ],
+)
+def test_gate_applies_to_the_annotated_column_and_operation(
+    tmp_path: Path, protected_column: str, annotation: str, blocked: bool,
+) -> None:
+    """Each blocked case has just one violation. Marking id must leave the edits unblocked."""
+    fields = [
+        {
+            "name": name,
+            "field_type": field_type,
+            "classification": "PUBLIC",
+            "nullable": True,
+            "annotations": [{"name": annotation}] if name == protected_column else [],
+        }
+        for name, field_type in (("id", "integer"), ("audit_note", "text"), ("reading", "integer"))
+    ]
+    policy = tmp_path / "samples.yaml"
+    policy.write_text(yaml.safe_dump({"name": "samples", "version": 1, "fields": fields}),
+                      encoding="utf-8")
+    report = complete_report(compare(tmp_path, BEFORE, AFTER, "--schema", str(policy)))
+    assert column_changes(report) == EXPECTED
+    if blocked:
+        assert report["gate"] == "BLOCKED"
+    else:
+        assert report["gate"] in (None, "HUMAN_GATE")
 
 
 @pytest.mark.parametrize(
