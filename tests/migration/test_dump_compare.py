@@ -21,6 +21,7 @@ def compare(
     # Invoke the manifest's entry point in a fresh working directory and home.
     # File errors from test setup must never count as expected CLI refusals.
     assert before.is_file() and after.is_file(), "Run generate_compare_dumps.py first"
+    assert (SOURCE / "cli").is_dir(), "Run with the candidate checkout's src/cli package"
     return subprocess.run(
         [sys.executable, "-c", "from cli.cli import cli_main; cli_main(prog_name='ledger')",
          "--format", "json", "migrate", "compare", str(before), str(after), *options],
@@ -93,7 +94,9 @@ def test_unusable_structure_cannot_report_clean_equality(
 ) -> None:
     """Ignoring the extra SQL would yield a falsely complete comparison of identical tables."""
     bad = tmp_path / "bad.sql"
-    bad.write_bytes(BEFORE.read_bytes() + b"\n" + extra_sql.encode() + b"\n")
+    dump = BEFORE.read_text(encoding="utf-8")
+    footer = dump.index("--\n-- PostgreSQL database dump complete")
+    bad.write_text(dump[:footer] + extra_sql + "\n\n" + dump[footer:], encoding="utf-8")
     before, after = (bad, BEFORE) if bad_side == "before" else (BEFORE, bad)
     result = compare(tmp_path, before, after)
     assert result.returncode != 0, result.stdout
