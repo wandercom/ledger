@@ -7,6 +7,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import pytest
 
 DUMPS = Path(__file__).with_name("compare_dumps")
 BEFORE = DUMPS / "before.sql"
@@ -14,7 +15,9 @@ AFTER = DUMPS / "after.sql"
 SOURCE = Path(__file__).resolve().parents[2] / "src"
 
 
-def compare(directory: Path, before: Path, after: Path, *options: str):
+def compare(
+    directory: Path, before: Path, after: Path, *options: str,
+) -> subprocess.CompletedProcess[str]:
     # Invoke the manifest's entry point in a fresh working directory and home.
     # File errors from test setup must never count as expected CLI refusals.
     assert before.is_file() and after.is_file(), "Run generate_compare_dumps.py first"
@@ -72,3 +75,31 @@ def test_same_supported_dump_has_no_structural_changes(tmp_path: Path) -> None:
     """A clean identical pair must not inherit changes from a canned report."""
     report = complete_report(compare(tmp_path, BEFORE, BEFORE))
     assert report["changes"] == []
+
+
+@pytest.mark.parametrize(
+    ("bad_side", "extra_sql"),
+    [
+        pytest.param("after", "CREATE TABLE public.cut_off (id integer,",
+                     id="incomplete-after-a-valid-table"),
+        pytest.param("before", "CREATE TABLE public.samples (id text);",
+                     id="conflicting-before-table-definitions"),
+        pytest.param("after", "INSERT INTO public.samples (id) VALUES (17);",
+                     id="contains-data-outside-schema-only-scope"),
+    ],
+)
+def test_unusable_structure_cannot_report_clean_equality(
+    tmp_path: Path, bad_side: str, extra_sql: str,
+) -> None:
+    """Ignoring the extra SQL would yield a falsely complete comparison of identical tables."""
+    bad = tmp_path / "bad.sql"
+    bad.write_bytes(BEFORE.read_bytes() + b"\n" + extra_sql.encode() + b"\n")
+    before, after = (bad, BEFORE) if bad_side == "before" else (BEFORE, bad)
+    result = compare(tmp_path, before, after)
+    assert result.returncode != 0, result.stdout
+    report = json.loads(result.stdout)
+    assert report["coverage"] == "partial"
+    assert isinstance(report["changes"], list)
+    assert report["gate"] in (None, "HUMAN_GATE", "BLOCKED")
+    diagnostics = report["diagnostics"]
+    assert isinstance(diagnostics, list) and any(diagnostics), diagnostics
