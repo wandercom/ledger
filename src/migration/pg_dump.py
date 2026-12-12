@@ -44,11 +44,12 @@ _TYPES = {
     "time without time zone", "time with time zone", "timestamp without time zone",
     "timestamp with time zone",
 }
-# Only settings and values emitted for a plain UTF-8 heap table dump.
+# Only settings and values emitted for a plain heap table dump.
 _SETUP = {
     "SET statement_timeout = 0", "SET lock_timeout = 0",
     "SET idle_in_transaction_session_timeout = 0", "SET transaction_timeout = 0",
-    "SET client_encoding = 'UTF8'", "SET standard_conforming_strings = on",
+    "SET client_encoding = 'UTF8'", "SET client_encoding = 'SQL_ASCII'",
+    "SET standard_conforming_strings = on",
     "SELECT pg_catalog.set_config('search_path', '', false)",
     "SET check_function_bodies = false", "SET xmloption = content",
     "SET client_min_messages = warning", "SET row_security = off",
@@ -80,6 +81,8 @@ def _statements(sql: str) -> Iterator[tuple[int, str]]:
                 if not re.match(r"-- Dumped by pg_dump version 17(?:\.| |$)", line):
                     raise ValueError(f"line {line_number}: expected pg_dump version 17")
             continue
+        if not line.isascii():
+            raise ValueError(f"line {line_number}: expected ASCII SQL with unquoted identifiers")
         if line.startswith("\\"):
             meta = re.fullmatch(r"\\(restrict|unrestrict) ([A-Za-z0-9]+)", line)
             if pending or not meta or closed:

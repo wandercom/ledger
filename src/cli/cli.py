@@ -8,7 +8,9 @@ import sys
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 from enum import Enum
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Optional
 
 import click
@@ -18,10 +20,16 @@ import yaml
 import config
 import registry
 import migration
+from migration.compare import compare_dumps
 import export
-import mock
-import api
 import inference
+
+
+def __getattr__(name: str) -> ModuleType:
+    """Load the optional mock and API stacks only when their commands need them."""
+    if name in {"mock", "api"}:
+        return import_module(name)
+    raise AttributeError(name)
 
 
 # ── Enums ──────────────────────────────────────────────
@@ -489,6 +497,22 @@ def migrate_group(ctx):
     pass
 
 
+@migrate_group.command("compare")
+@click.argument("before", type=click.Path(path_type=Path))
+@click.argument("after", type=click.Path(path_type=Path))
+@click.option("--schema", "schemas", multiple=True, type=click.Path(path_type=Path),
+              help="Ledger field annotations for one public table. Repeat for other tables.")
+@click.pass_context
+def cmd_migrate_compare(ctx: click.Context, before: Path, after: Path, schemas: tuple[Path, ...]) -> None:
+    """Compare column names and types in two plain PostgreSQL 17 schema dumps."""
+    report = compare_dumps(before, after, schemas)
+    complete = report.coverage == "complete"
+    result = CommandResult(success=complete, data=report.model_dump(mode="json"), message="", violations=[])
+    click.echo(format_output(result, ctx.obj["cli_ctx"].output_format))
+    if not complete:
+        ctx.exit(ExitCode.DOMAIN_ERROR_1.value)
+
+
 @migrate_group.command("plan")
 @click.argument("component_id")
 @click.argument("sql_path")
@@ -716,6 +740,8 @@ def cmd_mock(ctx, backend_id, table, count, seed, purpose):
     cli_ctx = ctx.obj["cli_ctx"]
     try:
         require_config(cli_ctx)
+        from cli import mock
+
         data = mock.generate_mock_data(
             cli_ctx.config, backend_id, table, count, seed, purpose
         )
@@ -740,6 +766,8 @@ def cmd_serve(ctx):
     cli_ctx = ctx.obj["cli_ctx"]
     try:
         require_config(cli_ctx)
+        from cli import api
+
         api.start_server(cli_ctx.config)
     except LedgerError as e:
         rendered = render_violations(e.violations, use_color=True)
