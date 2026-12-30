@@ -63,6 +63,7 @@ class Violation:
     message: str                             # required, Human-readable description of the violation.
     severity: Severity                       # required, Severity classification of this violation.
     code: str                                # required, Machine-readable error code, e.g. 'SCHEMA_TYPE_MISMATCH'.
+    context: dict = {}                       # optional, Additional structured key-value context for programmatic consumers. Keys and values are strings.
 
 class LedgerError:
     """Domain error carrying one or more violations. Raised by domain modules, caught by the CLI group-level error handler."""

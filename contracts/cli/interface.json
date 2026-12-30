@@ -124,6 +124,14 @@
           "default": "",
           "description": "Machine-readable error code, e.g. 'SCHEMA_TYPE_MISMATCH'.",
           "validators": []
+        },
+        {
+          "name": "context",
+          "type_ref": "dict",
+          "required": false,
+          "default": "{}",
+          "description": "Additional structured key-value context for programmatic consumers. Keys and values are strings.",
+          "validators": []
         }
       ],
       "item_type": "",

@@ -88,6 +88,7 @@ class Violation:
     message: str
     severity: Severity
     code: str
+    context: dict = dataclass_field(default_factory=dict)
 
 
 @dataclass
