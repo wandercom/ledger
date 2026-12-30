@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import sysconfig
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -32,11 +31,15 @@ def compare(
             (directory / artifact.name).write_bytes(artifact.read_bytes())
     before = directory / before.name
     after = directory / after.name
+    return run_cli(directory, "--format", "json", "migrate", "compare", str(before), str(after), *options)
+
+
+def run_cli(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
     assert (SOURCE / "cli").is_dir(), "Run with the candidate checkout's src/cli package"
     return subprocess.run(
         [sys.executable, "-c",
          "import sys; from cli.cli import cli_main; sys.argv[0] = 'ledger'; sys.exit(cli_main())",
-         "--format", "json", "migrate", "compare", str(before), str(after), *options],
+         *args],
         cwd=directory,
         env={"HOME": str(directory), "PATH": os.defpath, "PYTHONPATH": str(SOURCE),
              "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"},
@@ -198,6 +201,22 @@ def test_unusable_structure_cannot_report_clean_equality(
     assert_partial_report(compare(tmp_path, before, after))
 
 
+def test_unsupported_index_reports_its_location(tmp_path: Path) -> None:
+    dump = BEFORE.read_text(encoding="utf-8")
+    footer = dump.index("--\n-- PostgreSQL database dump complete")
+    index = "CREATE INDEX samples_reading_idx ON public.samples USING btree (reading);"
+    after = tmp_path / "after.sql"
+    after.write_text(dump, encoding="utf-8")
+    assert complete_report(compare(tmp_path, BEFORE, after))["changes"] == []
+
+    after.write_text(dump[:footer] + index + "\n\n" + dump[footer:], encoding="utf-8")
+    result = compare(tmp_path, BEFORE, after)
+    assert_partial_report(result)
+    line = dump[:footer].count("\n") + 1
+    diagnostics = json.loads(result.stdout)["diagnostics"]
+    assert any(f"{after.name}: line {line}:" in message for message in diagnostics), diagnostics
+
+
 @pytest.mark.parametrize("variant", ["bare-table", "missing-footer", "missing-version", "wrong-major"])
 def test_valid_table_sql_needs_a_complete_pg17_dump_envelope(tmp_path: Path, variant: str) -> None:
     """Parsing the same complete CREATE TABLE on both sides cannot establish dump coverage."""
@@ -272,25 +291,16 @@ def test_temporal_precision(tmp_path: Path, kind: str) -> None:
 def test_default_compare_output(tmp_path: Path) -> None:
     manifest = tomllib.loads((SOURCE.parent / "pyproject.toml").read_text(encoding="utf-8"))
     assert manifest["project"]["scripts"]["ledger"] == "cli.cli:cli_main"
-    executable = Path(sysconfig.get_path("scripts")) / "ledger"
     args = ["migrate", "compare", str(BEFORE), str(AFTER)]
-    if executable.is_file():
-        result = subprocess.run(
-            [str(executable), *args], cwd=tmp_path,
-            env={"HOME": str(tmp_path), "PATH": os.defpath, "PYTHONNOUSERSITE": "1",
-                 "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True, text=True, timeout=20,
-        )
-        assert result.returncode == 0, result.stderr
-        output = result.stdout
-    else:
-        invocation = CliRunner().invoke(cli_main, args)
-        assert invocation.exit_code == 0
-        output = invocation.output
-    assert "HUMAN_GATE" in output
-    assert "audit_note" in output
-    assert "reading" in output
-    assert "label" in output
+    result = run_cli(tmp_path, *args)
+    assert result.returncode == 0, result.stderr
+    invocation = CliRunner().invoke(cli_main, args)
+    assert invocation.exit_code == 0
+    for output in (result.stdout, invocation.output):
+        assert "HUMAN_GATE" in output
+        assert "audit_note" in output
+        assert "reading" in output
+        assert "label" in output
 
 
 def test_compare_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
