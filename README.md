@@ -252,7 +252,8 @@ The comparison itself reads only local files and writes its report to stdout.
 Omit `--schema` for a structural comparison. To supply policy, use the Ledger
 YAML format above with `name: example_events`. Fields bind by table and column
 name. A file may describe a subset of the columns. Repeat `--schema` once per
-additional table.
+additional table. Compare accepts only built-in annotations. Unknown schema,
+field or annotation keys and undeclared annotation names yield partial coverage.
 
 Keep the dump header, the `Dumped by pg_dump version 17...` comment, and the
 completion footer in each file. Ledger checks these markers in order to identify
@@ -265,7 +266,8 @@ with simple lowercase, unquoted identifiers, full-line dump comments, the
 standard UTF-8 or SQL_ASCII heap dump settings, and paired psql restriction markers. Column
 types include integer sizes, text, boolean, UUID, bytea, JSON/JSONB, floating
 point, numeric (including precision and scale), character lengths, date, and
-time or timestamp with or without time zone. Columns may specify `NOT NULL`.
+time or timestamp with or without time zone and optional precision from 0 to 6.
+Tables may have zero columns. Columns may specify `NOT NULL`.
 Changing that constraint on an existing column is outside the comparison's
 scope. Defaults, keys, indexes, user types, other objects, data statements,
 and additional DDL cause the whole comparison to return partial coverage.

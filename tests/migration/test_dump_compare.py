@@ -4,11 +4,16 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
+import tomllib
 from collections import Counter
 from pathlib import Path
 
 import pytest
 import yaml
+from click.testing import CliRunner
+
+from cli.cli import cli_main
 
 DUMPS = Path(__file__).with_name("compare_dumps")
 BEFORE = DUMPS / "before.sql"
@@ -92,12 +97,16 @@ def test_reports_each_changed_column_and_both_type_endpoints(tmp_path: Path) -> 
     """Catches dropped, duplicated or reversed edits, including spurious edits to id."""
     report = complete_report(compare(tmp_path, BEFORE, AFTER))
     assert column_changes(report) == EXPECTED
+    assert report["gate"] == "HUMAN_GATE"
+    assert report["violations"] == []
 
 
 def test_same_supported_dump_has_no_structural_changes(tmp_path: Path) -> None:
     """A clean identical pair must not inherit changes from a canned report."""
     report = complete_report(compare(tmp_path, BEFORE, BEFORE))
     assert report["changes"] == []
+    assert report["gate"] is None
+    assert report["violations"] == []
 
 
 def samples_policy(protected_column: str, annotation: str) -> dict:
@@ -134,7 +143,14 @@ def test_gate_applies_to_the_annotated_column_and_operation(
     assert column_changes(report) == EXPECTED
     if blocked:
         assert report["gate"] == "BLOCKED"
+        rule = "audit_field_drop" if protected_column == "audit_note" else f"{annotation}_modify"
+        assert [
+            (v["rule_id"], v["table_name"], v["column_name"], v["severity"])
+            for v in report["violations"]
+        ] == [(rule, "samples", protected_column, "BLOCKED")]
     else:
+        assert report["violations"] == []
+        assert report["gate"] == "HUMAN_GATE"
         assert report["gate"] in (None, "HUMAN_GATE")
     # Compare is advisory. A persisted plan, approval, or state directory would
     # add a workspace entry. Rewriting a dump in place would change its bytes.
@@ -198,3 +214,91 @@ def test_valid_table_sql_needs_a_complete_pg17_dump_envelope(tmp_path: Path, var
     fragment = tmp_path / "fragment.sql"
     fragment.write_text(variants[variant], encoding="utf-8")
     assert_partial_report(compare(tmp_path, BEFORE, fragment))
+
+
+@pytest.mark.parametrize("typo", ["annotatons", "audit_filed", "versoin", "parmas"])
+def test_unknown_policy_keys_and_annotations_are_partial(tmp_path: Path, typo: str) -> None:
+    schema = samples_policy("audit_note", "audit_field")
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    assert complete_report(compare(tmp_path, BEFORE, AFTER, "--schema", str(policy)))["gate"] == "BLOCKED"
+    field = schema["fields"][1]
+    if typo == "annotatons":
+        field[typo] = field.pop("annotations")
+    elif typo == "audit_filed":
+        field["annotations"][0]["name"] = typo
+    elif typo == "versoin":
+        schema[typo] = 1
+    else:
+        field["annotations"][0][typo] = {}
+    policy.write_text(yaml.safe_dump(schema), encoding="utf-8")
+    assert_partial_report(compare(tmp_path, BEFORE, AFTER, "--schema", str(policy)))
+
+
+def test_first_and_last_column(tmp_path: Path) -> None:
+    dump = BEFORE.read_text(encoding="utf-8")
+    start = dump.index("(", dump.index("CREATE TABLE public.samples"))
+    end = dump.index(");", start)
+
+    def table(name: str, body: str) -> Path:
+        path = tmp_path / name
+        path.write_text(dump[:start] + f"(\n    {body}\n" + dump[end:], encoding="utf-8")
+        return path
+
+    empty = table("empty.sql", "")
+    single = table("single.sql", "id integer")
+    invalid = table("invalid.sql", "id integer,")
+    assert_partial_report(compare(tmp_path, single, invalid))
+    assert column_changes(complete_report(compare(tmp_path, empty, single))) == Counter([
+        ("ADD_COLUMN", "samples", "id", None, "integer"),
+    ])
+    assert column_changes(complete_report(compare(tmp_path, single, empty))) == Counter([
+        ("DROP_COLUMN", "samples", "id", "integer", None),
+    ])
+
+
+@pytest.mark.parametrize("kind", ["timestamp(3) without time zone", "time(2) with time zone"])
+def test_temporal_precision(tmp_path: Path, kind: str) -> None:
+    dump = BEFORE.read_text(encoding="utf-8")
+    changed = tmp_path / "changed.sql"
+    changed.write_text(dump.replace("reading integer", f"reading {kind}"), encoding="utf-8")
+    assert column_changes(complete_report(compare(tmp_path, BEFORE, changed))) == Counter([
+        ("ALTER_COLUMN", "samples", "reading", "integer", kind),
+    ])
+    changed.write_text(dump.replace("reading integer", "reading time(7) with time zone"), encoding="utf-8")
+    assert_partial_report(compare(tmp_path, BEFORE, changed))
+
+
+def test_default_compare_output(tmp_path: Path) -> None:
+    manifest = tomllib.loads((SOURCE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["project"]["scripts"]["ledger"] == "cli.cli:cli_main"
+    executable = Path(sysconfig.get_path("scripts")) / "ledger"
+    args = ["migrate", "compare", str(BEFORE), str(AFTER)]
+    if executable.is_file():
+        result = subprocess.run(
+            [str(executable), *args], cwd=tmp_path,
+            env={"HOME": str(tmp_path), "PATH": os.defpath, "PYTHONNOUSERSITE": "1",
+                 "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True, text=True, timeout=20,
+        )
+        assert result.returncode == 0, result.stderr
+        output = result.stdout
+    else:
+        invocation = CliRunner().invoke(cli_main, args)
+        assert invocation.exit_code == 0
+        output = invocation.output
+    assert "HUMAN_GATE" in output
+    assert "audit_note" in output
+    assert "reading" in output
+    assert "label" in output
+
+
+def test_compare_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    args = ["migrate", "compare", str(BEFORE), str(AFTER)]
+    runner = CliRunner()
+    assert runner.invoke(cli_main, args).exit_code == 0
+    monkeypatch.setattr("cli.cli.compare_dumps", interrupt)
+    assert runner.invoke(cli_main, args).exit_code == 130

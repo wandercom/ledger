@@ -127,7 +127,7 @@ def _statements(sql: str) -> Iterator[tuple[int, str]]:
 
 
 def _field_type(raw: str) -> str:
-    if raw in _TYPES:
+    if raw in _TYPES or re.fullmatch(r"time(?:stamp)?\([0-6]\) with(?:out)? time zone", raw):
         return raw
     length = re.fullmatch(r"(character varying|character)\(([1-9][0-9]{0,7})\)", raw)
     if length and int(length[2]) <= 10_485_760:
@@ -139,6 +139,8 @@ def _field_type(raw: str) -> str:
 
 
 def _columns(body: str) -> dict[str, DumpColumn]:
+    if not body.strip():
+        return {}
     columns = {}
     # A comma inside a numeric typmod belongs to the type. Other nested
     # expressions are outside this grammar and will fail the column match.

@@ -505,6 +505,10 @@ def migrate_group(ctx):
 @click.pass_context
 def cmd_migrate_compare(ctx: click.Context, before: Path, after: Path, schemas: tuple[Path, ...]) -> None:
     """Compare column names and types in two plain PostgreSQL 17 schema dumps."""
+    _handle_command(ctx, _run_compare, before, after, schemas)
+
+
+def _run_compare(ctx: click.Context, before: Path, after: Path, schemas: tuple[Path, ...]) -> None:
     report = compare_dumps(before, after, schemas)
     complete = report.coverage == "complete"
     result = CommandResult(success=complete, data=report.model_dump(mode="json"), message="", violations=[])

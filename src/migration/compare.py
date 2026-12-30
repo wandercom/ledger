@@ -9,7 +9,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from config import SchemaFile, validate_annotation_set
+from config import Annotation, Field, SchemaFile, get_builtin_propagation_table, validate_annotation_set
 from migration.migration import (
     ColumnOperation, FieldAnnotation, GateDecision, GateViolation, OperationType,
     structural_violations,
@@ -66,15 +66,26 @@ def _dump(path: Path) -> Tables:
         raise ValueError(f"{path}: {exc}") from exc
 
 
+def _check_keys(data: dict, allowed: set[str]) -> None:
+    unknown = data.keys() - allowed
+    if unknown:
+        raise ValueError(f"unknown policy keys: {', '.join(sorted(unknown))}")
+
+
 def _schema(path: Path) -> SchemaFile:
     raw = _read(path)
     try:
         data: Any = yaml.load(raw, Loader=_SchemaLoader)
         if not isinstance(data, dict):
             raise ValueError("expected a Ledger schema mapping")
+        _check_keys(data, {"name", "version", "fields"})
         schema = SchemaFile.model_validate({**data, "raw_yaml": raw, "source_path": str(path)})
         if schema.version < 1 or not schema.fields:
             raise ValueError("expected a positive version and a non-empty fields list")
+        for field in data["fields"]:
+            _check_keys(field, set(Field.model_fields))
+            for annotation in field.get("annotations", []):
+                _check_keys(annotation, set(Annotation.model_fields))
         return schema
     except ValidationError as exc:
         errors = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()]
@@ -101,6 +112,9 @@ def _policies(
             names = [annotation.name for annotation in field.annotations]
             if not field.field_type.strip() or any(not name.strip() for name in names):
                 raise ValueError(f"{path}: empty field type or annotation on {schema.name}.{field.name}")
+            unknown = set(names) - get_builtin_propagation_table().keys()
+            if unknown:
+                raise ValueError(f"{path}, {schema.name}.{field.name}: unknown annotations: {', '.join(sorted(unknown))}")
             errors = validate_annotation_set(names)
             if errors:
                 raise ValueError(f"{path}, {schema.name}.{field.name}: " + "; ".join(e.message for e in errors))
