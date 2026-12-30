@@ -489,7 +489,7 @@ class TestGoodhartPublicExports:
     def test_goodhart_all_names_are_importable(self):
         """Every name in __all__ should be an actual attribute of the package."""
         for name in ledger.__all__:
-            assert hasattr(ledger_pkg, name), f"'{name}' in __all__ but not an attribute"
+            assert hasattr(ledger, name), f"'{name}' in __all__ but not an attribute"
 
 
 # ===========================================================================

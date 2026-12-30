@@ -4,6 +4,7 @@ import ast
 import tomllib
 from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -23,6 +24,17 @@ def test_wheel_package_imports_from_source(package):
     module = import_module(Path(package).name)
     assert module.__file__ is not None
     assert Path(module.__file__).resolve() == ROOT / package / "__init__.py"
+
+
+@pytest.mark.parametrize("exports", [[], ["Severity"]])
+def test_goodhart_checks_exports_on_imported_package(monkeypatch, exports):
+    goodhart = import_module("tests.root.goodhart.goodhart_test")
+    package = ModuleType("ledger")
+    package.__all__ = exports
+    package.Severity = goodhart.Severity
+    monkeypatch.setattr(goodhart, "ledger", package)
+
+    goodhart.TestGoodhartPublicExports().test_goodhart_all_names_are_importable()
 
 
 def _imports_local_code(statement):
