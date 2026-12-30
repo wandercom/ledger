@@ -7,7 +7,7 @@ import os
 import sys
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
-from enum import Enum
+from enum import Enum, StrEnum
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -19,6 +19,7 @@ import yaml
 # Import the core domain modules so tests can patch cli.config, cli.registry, etc.
 import config
 import registry
+from registry import LedgerError
 import migration
 from migration.compare import compare_dumps
 import export
@@ -72,10 +73,11 @@ class MockPurpose(str, Enum):
     canary = "canary"
 
 
-class Severity(str, Enum):
-    error = "error"
-    warning = "warning"
+class Severity(StrEnum):
     info = "info"
+    warning = "warning"
+    error = "error"
+    critical = "critical"
 
 
 # ── Data Models ────────────────────────────────────────
@@ -87,6 +89,7 @@ class Violation:
     message: str
     severity: Severity
     code: str
+    context: dict = dataclass_field(default_factory=dict)
 
 
 @dataclass
@@ -103,19 +106,6 @@ class CommandResult:
     data: Any
     message: str
     violations: list
-
-
-# ── Exceptions ────────────────────────────────────────
-
-
-class LedgerError(Exception):
-    def __init__(self, violations=None, exit_code=None):
-        self.violations = violations or []
-        self.exit_code = exit_code or ExitCode.DOMAIN_ERROR_1
-        messages = "; ".join(
-            getattr(v, "message", str(v)) for v in self.violations
-        )
-        super().__init__(messages)
 
 
 # ── Helpers ────────────────────────────────────────────
@@ -173,47 +163,49 @@ def format_output(result: CommandResult, fmt: OutputFormat) -> str:
         return str(data)
 
 
+def _severity_value(violation) -> str:
+    severity = getattr(violation, "severity", Severity.info)
+    return str(getattr(severity, "value", severity)).lower()
+
+
+def _has_errors(violations: list) -> bool:
+    return any(_severity_value(v) in (Severity.error, Severity.critical) for v in violations)
+
+
 def render_violations(violations: list, use_color: bool = False) -> str:
     """Render violations as a human-readable string, grouped by severity."""
     if not violations:
         return ""
-    # Sort: errors first, then warnings, then info
-    severity_order = {"error": 0, "warning": 1, "info": 2}
+    severity_order = {level: rank for rank, level in enumerate(reversed(Severity))}
     sorted_viols = sorted(
         violations,
-        key=lambda v: severity_order.get(
-            getattr(v, "severity", Severity.info).value
-            if hasattr(getattr(v, "severity", None), "value")
-            else str(getattr(v, "severity", "info")),
-            3,
-        ),
+        key=lambda v: severity_order.get(_severity_value(v), len(severity_order)),
     )
 
+    color_map = {
+        Severity.critical: "\x1b[1;31m",
+        Severity.error: "\x1b[31m",
+        Severity.warning: "\x1b[33m",
+        Severity.info: "\x1b[36m",
+    }
     lines = []
+    counts = {}
     for v in sorted_viols:
-        sev = getattr(v, "severity", Severity.info)
-        sev_str = sev.value if hasattr(sev, "value") else str(sev)
+        sev_str = _severity_value(v)
+        counts[sev_str] = counts.get(sev_str, 0) + 1
         code = getattr(v, "code", "")
         path = getattr(v, "path", "")
         message = getattr(v, "message", str(v))
 
         if use_color:
-            color_map = {"error": "\x1b[31m", "warning": "\x1b[33m", "info": "\x1b[36m"}
             reset = "\x1b[0m"
             color = color_map.get(sev_str, "")
             lines.append(f"{color}[{sev_str.upper()}]{reset} {code} {path}: {message}")
         else:
             lines.append(f"[{sev_str.upper()}] {code} {path}: {message}")
 
-    # Summary counts
-    counts = {}
-    for v in violations:
-        sev = getattr(v, "severity", Severity.info)
-        sev_str = sev.value if hasattr(sev, "value") else str(sev)
-        counts[sev_str] = counts.get(sev_str, 0) + 1
-
     summary_parts = []
-    for sev_name in ["error", "warning", "info"]:
+    for sev_name in severity_order:
         if sev_name in counts:
             summary_parts.append(f"{counts[sev_name]} {sev_name}(s)")
     lines.append(f"Summary: {', '.join(summary_parts)}")
@@ -393,14 +385,9 @@ def cmd_schema_validate(ctx):
         require_config(cli_ctx)
         violations = registry.validate_schemas(cli_ctx.config)
         if violations:
-            # Check if there are error-severity violations
-            has_errors = any(
-                getattr(v, "severity", None) == Severity.error
-                for v in violations
-            )
             rendered = render_violations(violations, use_color=True)
             click.echo(rendered)
-            if has_errors:
+            if _has_errors(violations):
                 ctx.exit(ExitCode.DOMAIN_ERROR_1.value)
         else:
             if cli_ctx.verbose:
@@ -541,13 +528,9 @@ def cmd_migrate_plan(ctx, component_id, sql_path):
         result = migration.plan_migration(cli_ctx.config, component_id, sql_content)
         violations = result.get("violations", [])
         if violations:
-            has_errors = any(
-                getattr(v, "severity", None) == Severity.error
-                for v in violations
-            )
             rendered = render_violations(violations, use_color=True)
             click.echo(rendered)
-            if has_errors:
+            if _has_errors(violations):
                 ctx.exit(ExitCode.DOMAIN_ERROR_1.value)
         else:
             output = format_output(

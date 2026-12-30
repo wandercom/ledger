@@ -1,3 +1,7 @@
+# The 2026-12-30 decision leaves the root package ledger specified in contracts/root unbuilt.
+# Neither the README nor any other tool uses it.
+# These are the acceptance tests for the root package if it is ever built.
+
 """
 Adversarial hidden acceptance tests for the Root component.
 These tests detect implementations that "teach to the test" by hardcoding
@@ -9,90 +13,53 @@ import enum
 import typing
 import tempfile
 import textwrap
+from datetime import datetime, timezone
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
 from types import MappingProxyType
 
 import pytest
 
+import registry
+from cli import ExportFormat, LedgerError, Severity, Violation
+from config import ClassificationTier
+from migration import PlanStatus
+from registry import BackendType
 
-# ---------------------------------------------------------------------------
-# Import the component under test
-# ---------------------------------------------------------------------------
-try:
+
+ROOT_SKIP_REASON = "root package ledger not built (specified in contracts/root; not used by the README or by any other tool; decision of 2026-12-30)"
+
+ledger = None
+if find_spec("ledger") is not None:
     import ledger
-    from ledger import *  # noqa: F403
-    from ledger import (
-        Severity,
-        BackendType,
-        ExportFormat,
-        PlanStatus,
-        ClassificationTier,
-        Violation,
-        LedgerError,
-        Ledger,
-        create_ledger,
-        get_version_info,
-    )
-    _HAS_LEDGER = True
-except ImportError:
-    _HAS_LEDGER = False
-    ledger = None
 
-# Also import the package itself for attribute/module-level inspection
-ledger_pkg = ledger
+# A partial implementation must still run tests for each available export.
+ApiProtocol = getattr(ledger, "ApiProtocol", None)
+BootstrapError = getattr(ledger, "BootstrapError", None)
+ConfigProtocol = getattr(ledger, "ConfigProtocol", None)
+ExportProtocol = getattr(ledger, "ExportProtocol", None)
+MigrationProtocol = getattr(ledger, "MigrationProtocol", None)
+MockProtocol = getattr(ledger, "MockProtocol", None)
+RegistryProtocol = getattr(ledger, "RegistryProtocol", None)
+VersionInfo = getattr(ledger, "VersionInfo", None)
+create_ledger = getattr(ledger, "create_ledger", None)
+get_version = getattr(ledger, "get_version", None)
+get_version_info = getattr(ledger, "get_version_info", None)
+resolve_config_path = getattr(ledger, "resolve_config_path", None)
+validate_import_graph = getattr(ledger, "validate_import_graph", None)
 
-# Attempt optional imports that may live in sub-modules
-try:
-    from ledger import BootstrapError
-except ImportError:
-    try:
-        from ledger.types import BootstrapError  # type: ignore[no-redef]
-    except ImportError:
-        BootstrapError = None  # type: ignore[misc,assignment]
 
-try:
-    from ledger import get_version
-except ImportError:
-    get_version = None  # type: ignore[assignment]
-
-try:
-    from ledger import resolve_config_path
-except ImportError:
-    try:
-        from ledger.config import resolve_config_path  # type: ignore[no-redef]
-    except ImportError:
-        resolve_config_path = None  # type: ignore[assignment]
-
-try:
-    from ledger import validate_import_graph
-except ImportError:
-    try:
-        from ledger.dev import validate_import_graph  # type: ignore[no-redef]
-    except ImportError:
-        validate_import_graph = None  # type: ignore[assignment]
-
-try:
-    from ledger import VersionInfo
-except ImportError:
-    try:
-        from ledger.types import VersionInfo  # type: ignore[no-redef]
-    except ImportError:
-        VersionInfo = None  # type: ignore[misc,assignment]
-
-try:
-    from ledger import RegistryProtocol, MigrationProtocol, ExportProtocol, MockProtocol, ConfigProtocol, ApiProtocol
-except ImportError:
-    RegistryProtocol = MigrationProtocol = ExportProtocol = MockProtocol = ConfigProtocol = ApiProtocol = None  # type: ignore[misc,assignment]
-
-skip_no_ledger = pytest.mark.skipif(not _HAS_LEDGER, reason="ledger package not importable")
+def requires_root(name):
+    _, _, export = name.partition(".")
+    missing = ledger is None or (bool(export) and not hasattr(ledger, export))
+    return pytest.mark.skipif(missing, reason=f"{ROOT_SKIP_REASON} {name}")
 
 
 # ===========================================================================
 # Enum behavioral tests
 # ===========================================================================
 
-@skip_no_ledger
 class TestGoodhartEnumStringEquality:
     """StrEnum members should be directly comparable to their string values."""
 
@@ -117,7 +84,6 @@ class TestGoodhartEnumStringEquality:
             assert isinstance(member, str)
 
 
-@skip_no_ledger
 class TestGoodhartClassificationTier:
     """ClassificationTier enum correctness."""
 
@@ -143,7 +109,6 @@ class TestGoodhartClassificationTier:
             )
 
 
-@skip_no_ledger
 class TestGoodhartEnumConstruction:
     """StrEnums should be constructible from string values."""
 
@@ -168,7 +133,6 @@ class TestGoodhartEnumConstruction:
         assert PlanStatus("rejected") == PlanStatus.rejected
 
 
-@skip_no_ledger
 class TestGoodhartEnumInvalidValues:
     """StrEnum types should reject invalid string values."""
 
@@ -193,7 +157,6 @@ class TestGoodhartEnumInvalidValues:
             PlanStatus("cancelled")
 
 
-@skip_no_ledger
 class TestGoodhartEnumIterationAndLength:
     """Enum iteration order and length."""
 
@@ -212,7 +175,8 @@ class TestGoodhartEnumIterationAndLength:
         assert len(BackendType) == 8
 
     def test_goodhart_export_format_len(self):
-        assert len(ExportFormat) == 4
+        assert len(ExportFormat) == 5
+        assert set(ExportFormat.__members__) == {"pact", "arbiter", "baton", "sentinel", "retention"}
 
     def test_goodhart_plan_status_len(self):
         assert len(PlanStatus) == 3
@@ -225,7 +189,6 @@ class TestGoodhartEnumIterationAndLength:
 # Violation tests
 # ===========================================================================
 
-@skip_no_ledger
 class TestGoodhartViolation:
     """Violation struct behavioral correctness."""
 
@@ -287,14 +250,13 @@ class TestGoodhartViolation:
 # Error type tests
 # ===========================================================================
 
-@skip_no_ledger
 class TestGoodhartLedgerError:
     """LedgerError must be a proper exception."""
 
     def test_goodhart_ledger_error_is_exception(self):
         assert issubclass(LedgerError, Exception)
 
-    def test_goodhart_ledger_error_raisable(self):
+    def test_goodhart_ledger_error_raisable(self, tmp_path):
         v = Violation(
             severity=Severity.error,
             message="test",
@@ -306,6 +268,12 @@ class TestGoodhartLedgerError:
         with pytest.raises(LedgerError):
             raise err
 
+        # Callers must also be able to catch a domain failure by its base type.
+        with pytest.raises(LedgerError) as caught:
+            registry.validate_all(tmp_path)
+        assert isinstance(caught.value, registry.LedgerNotInitializedError)
+        assert caught.value.violations
+
     def test_goodhart_ledger_error_violations_are_violation_instances(self):
         v1 = Violation(severity=Severity.error, message="a", code="A", path="/a", context={})
         v2 = Violation(severity=Severity.warning, message="b", code="B", path="/b", context={})
@@ -315,7 +283,7 @@ class TestGoodhartLedgerError:
             assert isinstance(v, Violation)
 
 
-@skip_no_ledger
+@requires_root("ledger.BootstrapError")
 class TestGoodhartBootstrapError:
     """BootstrapError inheritance and structure."""
 
@@ -351,27 +319,44 @@ class TestGoodhartBootstrapError:
 # ViolationList tests
 # ===========================================================================
 
-@skip_no_ledger
 class TestGoodhartViolationList:
-    """ViolationList should support standard list operations."""
+    """Validation collects a list of findings across fields."""
 
-    def test_goodhart_violation_list_append_and_extend(self):
-        vl = []  # ViolationList is just a list alias
-        v1 = Violation(severity=Severity.info, message="a", code="A", path="/", context={})
-        v2 = Violation(severity=Severity.warning, message="b", code="B", path="/", context={})
-        v3 = Violation(severity=Severity.error, message="c", code="C", path="/", context={})
-        vl.append(v1)
-        assert len(vl) == 1
-        vl.extend([v2, v3])
-        assert len(vl) == 3
-        assert all(isinstance(v, Violation) for v in vl)
+    def test_goodhart_violation_list_append_and_extend(self, tmp_path):
+        """Keep repeated conflicts on different fields and the later warning."""
+        registry.init(tmp_path)
+        backend = registry.BackendMetadata(
+            backend_id="sample",
+            backend_type=BackendType.sqlite,
+            owner_component="test",
+            registered_at=datetime.now(timezone.utc),
+        )
+        registry.register_backend(tmp_path, backend, actor="test")
+        schema = (
+            b"columns:\n"
+            b"  status: {annotations: [immutable, mutable]}\n"
+            b"  token: {annotations: [encrypted_at_rest, public, classification]}\n"
+            b"  updated: {annotations: [audit_field]}\n"
+        )
+        registry.store_schema(tmp_path, backend.backend_id, "records", schema, actor="test")
+
+        violations = registry.validate_all(tmp_path).violations
+
+        assert isinstance(violations, list)
+        assert len(violations) == 3
+        assert all(isinstance(v, registry.Violation) for v in violations)
+        assert {(v.field, v.rule, v.severity) for v in violations} == {
+            ("status", "annotation_conflict", Severity.error),
+            ("token", "annotation_conflict", Severity.error),
+            ("updated", "requires_unsatisfied", Severity.warning),
+        }
 
 
 # ===========================================================================
 # resolve_config_path tests
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.resolve_config_path")
 class TestGoodhartResolveConfigPath:
     """Behavioral tests for resolve_config_path."""
 
@@ -440,7 +425,7 @@ class TestGoodhartResolveConfigPath:
 # get_version tests
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.get_version")
 class TestGoodhartGetVersion:
     """Behavioral tests for get_version."""
 
@@ -463,7 +448,7 @@ class TestGoodhartGetVersion:
 # get_version_info tests
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.get_version_info")
 class TestGoodhartGetVersionInfo:
     """Behavioral tests for get_version_info."""
 
@@ -506,13 +491,13 @@ class TestGoodhartGetVersionInfo:
 # __all__ / Public Exports tests
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger")
 class TestGoodhartPublicExports:
     """Public exports correctness."""
 
     def test_goodhart_all_contains_required_names(self):
         """__all__ must contain all documented public names."""
-        all_names = ledger_pkg.__all__
+        all_names = ledger.__all__
         required = [
             "__version__", "Severity", "BackendType", "ExportFormat",
             "PlanStatus", "ClassificationTier", "Violation", "LedgerError",
@@ -525,29 +510,29 @@ class TestGoodhartPublicExports:
 
     def test_goodhart_all_no_private_names_except_version(self):
         """__all__ should not export private names except __version__."""
-        all_names = ledger_pkg.__all__
+        all_names = ledger.__all__
         for name in all_names:
             if name.startswith("_") and name != "__version__":
                 pytest.fail(f"Private name '{name}' found in __all__")
 
     def test_goodhart_dunder_version_matches_get_version(self):
         """__version__ attribute should match get_version() return value."""
-        assert ledger_pkg.__version__ == get_version()
+        assert ledger.__version__ == get_version()
 
     def test_goodhart_all_names_are_importable(self):
         """Every name in __all__ should be an actual attribute of the package."""
-        for name in ledger_pkg.__all__:
-            assert hasattr(ledger_pkg, name), f"'{name}' in __all__ but not an attribute"
+        for name in ledger.__all__:
+            assert hasattr(ledger, name), f"'{name}' in __all__ but not an attribute"
 
 
 # ===========================================================================
 # Protocol tests
 # ===========================================================================
 
-@skip_no_ledger
 class TestGoodhartProtocols:
     """Protocol types should be structural typing protocols."""
 
+    @requires_root("ledger.RegistryProtocol")
     def test_goodhart_registry_protocol_is_protocol(self):
         """RegistryProtocol should be based on typing.Protocol."""
         # Check that it's a Protocol subclass
@@ -556,22 +541,27 @@ class TestGoodhartProtocols:
                typing.Protocol in getattr(RegistryProtocol, '__mro__', []), \
                "RegistryProtocol should be a typing.Protocol"
 
+    @requires_root("ledger.MigrationProtocol")
     def test_goodhart_migration_protocol_is_protocol(self):
         assert typing.Protocol in getattr(MigrationProtocol, '__mro__', []) or \
                hasattr(MigrationProtocol, '__protocol_attrs__')
 
+    @requires_root("ledger.ExportProtocol")
     def test_goodhart_export_protocol_is_protocol(self):
         assert typing.Protocol in getattr(ExportProtocol, '__mro__', []) or \
                hasattr(ExportProtocol, '__protocol_attrs__')
 
+    @requires_root("ledger.MockProtocol")
     def test_goodhart_mock_protocol_is_protocol(self):
         assert typing.Protocol in getattr(MockProtocol, '__mro__', []) or \
                hasattr(MockProtocol, '__protocol_attrs__')
 
+    @requires_root("ledger.ConfigProtocol")
     def test_goodhart_config_protocol_is_protocol(self):
         assert typing.Protocol in getattr(ConfigProtocol, '__mro__', []) or \
                hasattr(ConfigProtocol, '__protocol_attrs__')
 
+    @requires_root("ledger.ApiProtocol")
     def test_goodhart_api_protocol_is_protocol(self):
         assert typing.Protocol in getattr(ApiProtocol, '__mro__', []) or \
                hasattr(ApiProtocol, '__protocol_attrs__')
@@ -581,7 +571,7 @@ class TestGoodhartProtocols:
 # create_ledger tests (with mocked dependencies)
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.create_ledger")
 class TestGoodhartCreateLedger:
     """Behavioral tests for create_ledger with mocked dependencies."""
 
@@ -613,8 +603,6 @@ class TestGoodhartCreateLedger:
                     ledger.version = "hacked"
                 with pytest.raises((AttributeError, TypeError, Exception)):
                     ledger.config = None
-            except BootstrapError:
-                pytest.skip("Could not bootstrap with mocks - skipping freeze test")
             finally:
                 os.unlink(f.name)
 
@@ -634,8 +622,6 @@ class TestGoodhartCreateLedger:
                 ledger = create_ledger(f.name)
                 with pytest.raises((AttributeError, TypeError, Exception)):
                     del ledger.version
-            except BootstrapError:
-                pytest.skip("Could not bootstrap with mocks - skipping freeze test")
             finally:
                 os.unlink(f.name)
 
@@ -668,7 +654,7 @@ class TestGoodhartCreateLedger:
 # validate_import_graph tests
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.validate_import_graph")
 class TestGoodhartValidateImportGraph:
     """Behavioral tests for validate_import_graph."""
 

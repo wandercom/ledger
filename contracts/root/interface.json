@@ -45,10 +45,11 @@
         "pact",
         "arbiter",
         "baton",
-        "sentinel"
+        "sentinel",
+        "retention"
       ],
       "inner_types": [],
-      "description": "Target contract formats for the export subsystem. Each variant names a downstream tool that consumes Ledger exports."
+      "description": "Supported export formats for downstream tools and retention policies. Commit a06338f added retention."
     },
     {
       "name": "PlanStatus",

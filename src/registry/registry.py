@@ -27,6 +27,7 @@ class BackendType(str, Enum):
 
 
 class ViolationSeverity(str, Enum):
+    critical = "critical"
     error = "error"
     warning = "warning"
 
@@ -39,27 +40,62 @@ class ChangeType(str, Enum):
 # ── Exceptions ────────────────────────────────────────
 
 class LedgerError(Exception):
-    def __init__(self, message: str):
+    """Shared domain error with a summary and all associated violations."""
+
+    def __init__(
+        self,
+        message: str | list | None = None,
+        violations: list | int | None = None,
+        exit_code: int = 1,
+    ):
+        # Older CLI callers pass (violations, exit_code) or just violations=.
+        if isinstance(message, list):
+            if isinstance(violations, int):
+                exit_code = violations
+            elif violations is not None:
+                raise TypeError("violations supplied twice")
+            violations, message = message, None
+        if not isinstance(violations, list):
+            raise TypeError("LedgerError requires a list of violations")
+        if message is None:
+            message = "; ".join(getattr(v, "message", str(v)) for v in violations)
+        elif not violations:
+            raise ValueError("LedgerError must carry at least one violation.")
+
         self.message = message
+        self.violations = violations
+        self.exit_code = exit_code
         super().__init__(message)
+
+
+def _registry_violation(
+    rule: str, message: str, backend_id: str = "", table: str | None = None
+) -> Violation:
+    return Violation(
+        severity=ViolationSeverity.error,
+        rule=rule,
+        message=message,
+        backend_id=backend_id,
+        table=table,
+    )
 
 
 class LedgerNotInitializedError(LedgerError):
     def __init__(self, message: str, root: str):
         self.root = root
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("not_initialized", message)])
 
 
 class LedgerCorruptedError(LedgerError):
     def __init__(self, message: str, missing_paths: list[str]):
         self.missing_paths = missing_paths
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("corrupted_state", message)])
 
 
 class DuplicateBackendError(LedgerError):
     def __init__(self, message: str, backend_id: str):
         self.backend_id = backend_id
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("duplicate_backend", message, backend_id)])
 
 
 class OwnershipConflictError(LedgerError):
@@ -67,13 +103,13 @@ class OwnershipConflictError(LedgerError):
         self.backend_id = backend_id
         self.existing_owner = existing_owner
         self.attempted_owner = attempted_owner
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("ownership_conflict", message, backend_id)])
 
 
 class BackendNotFoundError(LedgerError):
     def __init__(self, message: str, backend_id: str):
         self.backend_id = backend_id
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("backend_not_found", message, backend_id)])
 
 
 class SchemaParseError(LedgerError):
@@ -81,7 +117,7 @@ class SchemaParseError(LedgerError):
         self.backend_id = backend_id
         self.table = table
         self.parse_error = parse_error
-        super().__init__(message)
+        super().__init__(message, [_registry_violation("schema_parse_error", message, backend_id, table)])
 
 
 # ── Models ────────────────────────────────────────────
@@ -414,7 +450,10 @@ def validate_all(root: Path) -> ValidationResult:
         for schema in schemas:
             _check_schema_violations(bm.backend_id, schema, violations)
 
-    has_errors = any(v.severity == ViolationSeverity.error for v in violations)
+    has_errors = any(
+        v.severity in (ViolationSeverity.error, ViolationSeverity.critical)
+        for v in violations
+    )
     return ValidationResult(violations=violations, valid=not has_errors)
 
 
@@ -469,11 +508,8 @@ def _check_schema_violations(
                 req = requires_map[ann]
                 for required_ann in req["requires"]:
                     if required_ann not in ann_set:
-                        sev = (ViolationSeverity.warning
-                               if req["severity"] == "warning"
-                               else ViolationSeverity.error)
                         violations.append(Violation(
-                            severity=sev,
+                            severity=ViolationSeverity(req["severity"]),
                             rule="requires_unsatisfied",
                             backend_id=backend_id,
                             table=schema.table_name,

@@ -13,64 +13,29 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock, PropertyMock
 
 import pytest
+from fastapi.testclient import TestClient
 
-# ---------------------------------------------------------------------------
-# Attempt imports – the tests will be skipped automatically if the component
-# module is not available (e.g., during CI skeleton runs).
-# ---------------------------------------------------------------------------
-try:
-    from fastapi.testclient import TestClient
-except ImportError:
-    pytest.skip("fastapi not installed", allow_module_level=True)
-
-try:
-    from api import (
-        create_app,
-        LedgerConfig,
-        HttpMethod,
-        Severity,
-        ExportFormat,
-        PlanStatus,
-        handle_health,
-        handle_register_backend,
-        handle_register_schema,
-        handle_get_schemas_for_backend,
-        handle_get_schema_detail,
-        handle_validate_schema,
-        handle_create_migration_plan,
-        handle_approve_migration_plan,
-        handle_export,
-        handle_generate_mock,
-        handle_get_annotations,
-        get_registry,
-        serve_cli,
-    )
-except ImportError:
-    # Fallback: try common alternative module paths
-    try:
-        from ledger.api import (
-            create_app,
-            LedgerConfig,
-            HttpMethod,
-            Severity,
-            ExportFormat,
-            PlanStatus,
-            handle_health,
-            handle_register_backend,
-            handle_register_schema,
-            handle_get_schemas_for_backend,
-            handle_get_schema_detail,
-            handle_validate_schema,
-            handle_create_migration_plan,
-            handle_approve_migration_plan,
-            handle_export,
-            handle_generate_mock,
-            handle_get_annotations,
-            get_registry,
-            serve_cli,
-        )
-    except ImportError:
-        pytest.skip("api module not importable", allow_module_level=True)
+from api import (
+    create_app,
+    LedgerConfig,
+    HttpMethod,
+    Severity,
+    ExportFormat,
+    PlanStatus,
+    handle_health,
+    handle_register_backend,
+    handle_register_schema,
+    handle_get_schemas_for_backend,
+    handle_get_schema_detail,
+    handle_validate_schema,
+    handle_create_migration_plan,
+    handle_approve_migration_plan,
+    handle_export,
+    handle_generate_mock,
+    handle_get_annotations,
+    get_registry,
+    serve_cli,
+)
 
 
 # ===========================================================================

@@ -40,11 +40,12 @@ class BackendType(Enum):
     custom = "custom"
 
 class ExportFormat(Enum):
-    """Target contract formats for the export subsystem. Each variant names a downstream tool that consumes Ledger exports."""
+    """Supported export formats for downstream tools and retention policies."""
     pact = "pact"
     arbiter = "arbiter"
     baton = "baton"
     sentinel = "sentinel"
+    retention = "retention"  # Added in a06338f
 
 class PlanStatus(Enum):
     """Lifecycle status of a migration plan. Transitions are strictly PENDING -> APPROVED or PENDING -> REJECTED; terminal states cannot transition further."""

@@ -6,7 +6,7 @@ import hashlib
 import random
 import uuid
 from datetime import datetime, timezone, timedelta
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, Optional
 
 import uvicorn
@@ -24,10 +24,11 @@ class HttpMethod(str, Enum):
     POST = "POST"
 
 
-class Severity(str, Enum):
-    error = "error"
-    warning = "warning"
+class Severity(StrEnum):
     info = "info"
+    warning = "warning"
+    error = "error"
+    critical = "critical"
 
 
 class ExportFormat(str, Enum):
@@ -388,7 +389,7 @@ def handle_validate_schema(yaml_content: str) -> dict:
                 "severity": "error",
             })
 
-    has_errors = any(v.get("severity") == "error" for v in violations)
+    has_errors = any(v.get("severity") in (Severity.error, Severity.critical) for v in violations)
     return {
         "valid": not has_errors,
         "violations": violations,

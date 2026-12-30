@@ -4,7 +4,7 @@
 
 # Module invariants:
 #   - Gate decisions are totally ordered: AUTO_PROCEED < HUMAN_GATE < BLOCKED. The overall gate for a plan is always the highest-severity gate across all violations.
-#   - Plan status transitions are strictly: PENDING -> APPROVED or PENDING -> REJECTED. No other transitions are valid. APPROVED and REJECTED are terminal states.
+#   - A pending plan can become approved or rejected. Both approved and rejected are terminal states.
 #   - Blast radius includes all directly affected tables from the parsed migration plus single-hop FK-referenced tables from registry annotations. Transitive FK chasing is never performed.
 #   - SQL parsing uses regex extraction only — no full SQL parser. Only ALTER TABLE with ADD COLUMN, DROP COLUMN, and ALTER COLUMN operations are recognized.
 #   - Schema YAML and SQL source content are never normalized, reformatted, or reordered during parsing.
@@ -27,9 +27,9 @@ class GateDecision(Enum):
 
 class PlanStatus(Enum):
     """Lifecycle status of a migration plan."""
-    PENDING = "PENDING"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
 
 class ViolationSeverity(Enum):
     """Severity level for gate violations, aligned with GateDecision."""
@@ -127,7 +127,7 @@ class ApprovalRecord:
     review_reference: str                    # required, length(min=1), External review reference (e.g., ticket ID, PR URL) passed via --review flag.
     rationale: str                           # required, length(min=1), Human-written rationale for why this migration is approved despite gate violations.
     timestamp: str                           # required, ISO 8601 timestamp of approval.
-    new_status: PlanStatus                   # required, The status the plan transitions to (APPROVED).
+    new_status: PlanStatus                   # required, The status the plan transitions to (approved).
 
 class MigrationParseError:
     """Raised when SQL parsing fails catastrophically (e.g., file not found, encoding error, completely unparseable content). Contains structured context."""
@@ -248,7 +248,7 @@ def create_plan(
     plans_dir: str,
 ) -> MigrationPlan:
     """
-    Assembles a MigrationPlan from a SchemaDiff and list of GateViolations, computes the blast radius (affected tables + single-hop FK expansion from registry), assigns a UUID v4 plan_id, sets status to PENDING, and persists the plan as JSON to .ledger/plans/<plan_id>.json using atomic file write (write to temp, then rename).
+    Assembles a MigrationPlan from a SchemaDiff and list of GateViolations, computes the blast radius (affected tables + single-hop FK expansion from registry), assigns a UUID v4 plan_id, sets status to pending, and persists the plan as JSON to .ledger/plans/<plan_id>.json using atomic file write (write to temp, then rename).
 
     Preconditions:
       - diff is a valid SchemaDiff
@@ -258,7 +258,7 @@ def create_plan(
 
     Postconditions:
       - Returned MigrationPlan.plan_id is a valid UUID v4 string
-      - Returned MigrationPlan.status is PENDING
+      - Returned MigrationPlan.status is pending
       - Returned MigrationPlan.overall_gate is the max severity across all violations, or AUTO_PROCEED if violations is empty
       - Returned MigrationPlan.blast_radius includes all affected_tables from diff plus single-hop FK-referenced tables
       - Blast radius does NOT include transitive FK references (single hop only)
@@ -287,17 +287,17 @@ def approve_plan(
     plans_dir: str,
 ) -> MigrationPlan:
     """
-    Records human approval for a HUMAN_GATE migration plan. Validates the plan exists and is in PENDING status with overall_gate == HUMAN_GATE, then transitions status to APPROVED, updates the plan JSON, and appends an ApprovalRecord to the changelog. Requires a --review reference and rationale.
+    Records human approval for a HUMAN_GATE migration plan. Validates the plan exists and is in pending status with overall_gate == HUMAN_GATE, then transitions status to approved, updates the plan JSON, and appends an ApprovalRecord to the changelog. Requires a --review reference and rationale.
 
     Preconditions:
       - plan_id is a valid UUID v4
       - reviewer, review_ref, and rationale are non-empty strings
       - A plan file exists at plans_dir/<plan_id>.json
-      - The plan's current status is PENDING
+      - The plan's current status is pending
       - The plan's overall_gate is HUMAN_GATE (BLOCKED plans cannot be approved; AUTO_PROCEED plans do not need approval)
 
     Postconditions:
-      - Returned MigrationPlan.status is APPROVED
+      - Returned MigrationPlan.status is approved
       - Returned MigrationPlan.updated_at reflects the approval timestamp
       - The plan JSON file at plans_dir/<plan_id>.json is updated atomically with new status
       - An ApprovalRecord is appended to the changelog
@@ -307,21 +307,21 @@ def approve_plan(
       - plan_not_found (PlanNotFoundError): No plan file exists for the given plan_id in plans_dir
           plan_id: <plan_id>
           search_path: <plans_dir>
-      - plan_already_approved (InvalidPlanTransitionError): Plan status is already APPROVED
-          current_status: APPROVED
-          requested_status: APPROVED
+      - plan_already_approved (InvalidPlanTransitionError): Plan status is already approved
+          current_status: approved
+          requested_status: approved
           message: Plan is already approved
-      - plan_already_rejected (InvalidPlanTransitionError): Plan status is REJECTED
-          current_status: REJECTED
-          requested_status: APPROVED
+      - plan_already_rejected (InvalidPlanTransitionError): Plan status is rejected
+          current_status: rejected
+          requested_status: approved
           message: Cannot approve a rejected plan
       - plan_is_blocked (InvalidPlanTransitionError): Plan overall_gate is BLOCKED — BLOCKED plans cannot be approved
-          current_status: PENDING
-          requested_status: APPROVED
+          current_status: pending
+          requested_status: approved
           message: Cannot approve a BLOCKED plan — migration must be modified to remove blocking violations
       - plan_is_auto_proceed (InvalidPlanTransitionError): Plan overall_gate is AUTO_PROCEED — does not require approval
-          current_status: PENDING
-          requested_status: APPROVED
+          current_status: pending
+          requested_status: approved
           message: AUTO_PROCEED plans do not require manual approval
       - atomic_write_failure (PlanPersistenceError): Atomic file write for updated plan or changelog fails
           message: Failed to persist approval update

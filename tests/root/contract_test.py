@@ -1,3 +1,7 @@
+# The 2026-12-30 decision leaves the root package ledger specified in contracts/root unbuilt.
+# Neither the README nor any other tool uses it.
+# These are the acceptance tests for the root package if it is ever built.
+
 """
 Contract tests for the ledger root package.
 
@@ -6,85 +10,56 @@ config path resolution, import graph validation, enum types, struct types,
 protocol definitions, and key invariants.
 """
 
+import ast
+import json
 import os
 import sys
 import platform
 import importlib
+from datetime import datetime, timezone
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
 from types import MappingProxyType
 
 import pytest
 
+import registry
+from cli import ExportFormat, LedgerError, Severity, Violation
+from config import ClassificationTier
+from migration import PlanStatus
+from registry import BackendType
 
-# ---------------------------------------------------------------------------
-# Attempt to import the ledger package.  The contract says
-#   "from root import *" or a reasonable module path.
-# We try the real package first; tests that cannot import gracefully skip.
-# ---------------------------------------------------------------------------
-try:
+
+ROOT_SKIP_REASON = "root package ledger not built (specified in contracts/root; not used by the README or by any other tool; decision of 2026-12-30)"
+
+ledger = None
+if find_spec("ledger") is not None:
     import ledger
-    from ledger import (
-        Severity,
-        BackendType,
-        ExportFormat,
-        PlanStatus,
-        ClassificationTier,
-        Violation,
-        LedgerError,
-        Ledger,
-        create_ledger,
-        get_version_info,
-    )
-    # These may or may not be directly on ledger.__init__; try secondary locations
-    _HAS_LEDGER = True
-except ImportError:
-    _HAS_LEDGER = False
 
-# Attempt optional imports that may live in sub-modules
-try:
-    from ledger import BootstrapError
-except ImportError:
-    try:
-        from ledger.types import BootstrapError
-    except ImportError:
-        BootstrapError = None
+# A partial implementation must still run tests for each available export.
+ApiProtocol = getattr(ledger, "ApiProtocol", None)
+BootstrapError = getattr(ledger, "BootstrapError", None)
+ConfigProtocol = getattr(ledger, "ConfigProtocol", None)
+ExportProtocol = getattr(ledger, "ExportProtocol", None)
+MigrationProtocol = getattr(ledger, "MigrationProtocol", None)
+MockProtocol = getattr(ledger, "MockProtocol", None)
+RegistryProtocol = getattr(ledger, "RegistryProtocol", None)
+VersionInfo = getattr(ledger, "VersionInfo", None)
+create_ledger = getattr(ledger, "create_ledger", None)
+get_version = getattr(ledger, "get_version", None)
+get_version_info = getattr(ledger, "get_version_info", None)
+resolve_config_path = getattr(ledger, "resolve_config_path", None)
+validate_import_graph = getattr(ledger, "validate_import_graph", None)
 
-try:
-    from ledger import get_version
-except ImportError:
-    get_version = None
 
-try:
-    from ledger import resolve_config_path
-except ImportError:
-    try:
-        from ledger.config import resolve_config_path
-    except ImportError:
-        resolve_config_path = None
-
-try:
-    from ledger import validate_import_graph
-except ImportError:
-    try:
-        from ledger.dev import validate_import_graph
-    except ImportError:
-        validate_import_graph = None
-
-try:
-    from ledger import VersionInfo
-except ImportError:
-    try:
-        from ledger.types import VersionInfo
-    except ImportError:
-        VersionInfo = None
-
-try:
-    from ledger import RegistryProtocol, MigrationProtocol, ExportProtocol, MockProtocol, ConfigProtocol, ApiProtocol
-except ImportError:
-    RegistryProtocol = MigrationProtocol = ExportProtocol = MockProtocol = ConfigProtocol = ApiProtocol = None
-
-skip_no_ledger = pytest.mark.skipif(not _HAS_LEDGER, reason="ledger package not importable")
+def requires_root(name):
+    _, _, export = name.partition(".")
+    missing = ledger is None or (bool(export) and not hasattr(ledger, export))
+    # A submodule can be importable without being re-exported by __init__.
+    if missing and name == "ledger.types" and hasattr(ledger, "__path__"):
+        missing = find_spec(name) is None
+    return pytest.mark.skipif(missing, reason=f"{ROOT_SKIP_REASON} {name}")
 
 
 # ===========================================================================
@@ -178,7 +153,7 @@ def bad_mock_source(tmp_path):
 # Tests: create_ledger happy path
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.create_ledger")
 class TestCreateLedgerHappyPath:
 
     def test_returns_ledger_with_all_subsystems(self, valid_config_path):
@@ -236,7 +211,7 @@ class TestCreateLedgerHappyPath:
 # Tests: create_ledger error cases
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.create_ledger")
 class TestCreateLedgerErrors:
 
     def test_config_not_found(self):
@@ -275,16 +250,12 @@ class TestCreateLedgerErrors:
     def test_annotation_collision(self, collision_config_path):
         """Raises BootstrapError when custom annotations collide with builtins."""
         error_cls = BootstrapError if BootstrapError is not None else LedgerError
-        try:
-            with pytest.raises((error_cls, Exception)) as exc_info:
-                create_ledger(collision_config_path)
-            exc = exc_info.value
-            if hasattr(exc, "violations"):
-                codes = [v.code if hasattr(v, "code") else str(v) for v in exc.violations]
-                assert any("collision" in c.lower() or "annotation" in c.lower() for c in codes)
-        except Exception:
-            # If the config happens to be valid (no actual collision), skip
-            pytest.skip("Collision not triggered with this config fixture")
+        with pytest.raises((error_cls, Exception)) as exc_info:
+            create_ledger(collision_config_path)
+        exc = exc_info.value
+        if hasattr(exc, "violations"):
+            codes = [v.code if hasattr(v, "code") else str(v) for v in exc.violations]
+            assert any("collision" in c.lower() or "annotation" in c.lower() for c in codes)
 
     def test_permission_denied(self, tmp_path):
         """Raises BootstrapError with permission_denied on insufficient filesystem permissions."""
@@ -304,7 +275,7 @@ class TestCreateLedgerErrors:
 # Tests: create_ledger invariants
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.create_ledger")
 class TestCreateLedgerInvariants:
 
     def test_ledger_container_is_frozen(self, valid_config_path):
@@ -352,7 +323,7 @@ class TestCreateLedgerInvariants:
 # Tests: get_version_info
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.get_version_info")
 class TestGetVersionInfo:
 
     def test_returns_version_info_with_all_fields(self):
@@ -378,58 +349,44 @@ class TestGetVersionInfo:
     def test_fallback_to_dev_version(self):
         """Falls back to '0.0.0-dev' when ledger package is not installed."""
         with patch("importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError("ledger")):
-            try:
-                result = get_version_info()
-                assert result.version == "0.0.0-dev"
-            except Exception:
-                # The function might import metadata differently
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version_info()
+            assert result.version == "0.0.0-dev"
 
 
 # ===========================================================================
 # Tests: get_version
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.get_version")
 class TestGetVersion:
 
-    @pytest.mark.skipif(get_version is None, reason="get_version not importable")
     def test_returns_non_empty_string(self):
         """get_version returns a non-empty string."""
         result = get_version()
         assert isinstance(result, str)
         assert len(result) > 0
 
-    @pytest.mark.skipif(get_version is None, reason="get_version not importable")
     def test_fallback_to_dev(self):
         """get_version returns '0.0.0-dev' when package is not installed."""
         with patch("importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError("ledger")):
-            try:
-                result = get_version()
-                assert result == "0.0.0-dev"
-            except Exception:
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version()
+            assert result == "0.0.0-dev"
 
-    @pytest.mark.skipif(get_version is None, reason="get_version not importable")
     def test_version_sourced_from_importlib(self):
         """__version__ is sourced from importlib.metadata, not hardcoded."""
         fake_version = "99.88.77"
         with patch("importlib.metadata.version", return_value=fake_version):
-            try:
-                result = get_version()
-                assert result == fake_version
-            except Exception:
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version()
+            assert result == fake_version
 
 
 # ===========================================================================
 # Tests: resolve_config_path
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.resolve_config_path")
 class TestResolveConfigPath:
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_explicit_path_wins(self, monkeypatch):
         """Explicit path takes precedence over env var."""
         monkeypatch.setenv("LEDGER_CONFIG", "/env/path.yaml")
@@ -437,7 +394,6 @@ class TestResolveConfigPath:
         assert os.path.isabs(result)
         assert result.endswith("my/config.yaml") or "my/config.yaml" in result
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_env_var_fallback(self, monkeypatch):
         """Falls back to env var when explicit_path is empty/None."""
         monkeypatch.setenv("LEDGER_CONFIG", "/tmp/env_config.yaml")
@@ -446,7 +402,6 @@ class TestResolveConfigPath:
         assert os.path.isabs(result)
         assert "env_config.yaml" in result
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_default_ledger_yaml(self, monkeypatch):
         """Falls back to './ledger.yaml' when neither explicit nor env var is available."""
         monkeypatch.delenv("LEDGER_CONFIG", raising=False)
@@ -454,7 +409,6 @@ class TestResolveConfigPath:
         assert os.path.isabs(result)
         assert result.endswith("ledger.yaml")
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_empty_env_var_ignored(self, monkeypatch):
         """Empty-string env var is treated as unset — falls back to default."""
         monkeypatch.setenv("LEDGER_CONFIG", "")
@@ -462,14 +416,12 @@ class TestResolveConfigPath:
         assert os.path.isabs(result)
         assert result.endswith("ledger.yaml")
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_always_returns_absolute(self, monkeypatch):
         """Always returns an absolute path even for relative inputs."""
         monkeypatch.delenv("LEDGER_CONFIG", raising=False)
         result = resolve_config_path("relative/path.yaml", "LEDGER_CONFIG")
         assert os.path.isabs(result)
 
-    @pytest.mark.skipif(resolve_config_path is None, reason="resolve_config_path not importable")
     def test_nonexistent_path_still_resolves(self, monkeypatch):
         """Does not validate file existence — returns path for nonexistent file."""
         monkeypatch.delenv("LEDGER_CONFIG", raising=False)
@@ -481,17 +433,15 @@ class TestResolveConfigPath:
 # Tests: validate_import_graph
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger.validate_import_graph")
 class TestValidateImportGraph:
 
-    @pytest.mark.skipif(validate_import_graph is None, reason="validate_import_graph not importable")
     def test_clean_source_returns_empty(self, clean_mock_source):
         """Clean source tree returns empty ViolationList."""
         result = validate_import_graph(clean_mock_source)
         assert isinstance(result, list)
         assert len(result) == 0
 
-    @pytest.mark.skipif(validate_import_graph is None, reason="validate_import_graph not importable")
     def test_violations_detected(self, bad_mock_source):
         """Source with import rule violations returns non-empty list."""
         result = validate_import_graph(bad_mock_source)
@@ -503,13 +453,11 @@ class TestValidateImportGraph:
             if hasattr(violation, "path"):
                 assert violation.path  # non-empty
 
-    @pytest.mark.skipif(validate_import_graph is None, reason="validate_import_graph not importable")
     def test_source_root_not_found(self):
         """Raises error when source_root does not exist."""
         with pytest.raises(Exception):
             validate_import_graph("/absolutely/nonexistent/source/path")
 
-    @pytest.mark.skipif(validate_import_graph is None, reason="validate_import_graph not importable")
     def test_returns_all_violations(self, bad_mock_source):
         """Returns ALL violations, not just the first."""
         result = validate_import_graph(bad_mock_source)
@@ -521,7 +469,6 @@ class TestValidateImportGraph:
 # Tests: Enum types
 # ===========================================================================
 
-@skip_no_ledger
 class TestEnums:
 
     def test_severity_members(self):
@@ -539,11 +486,31 @@ class TestEnums:
         assert len(list(BackendType)) == 8
 
     def test_export_format_members(self):
-        """ExportFormat has exactly 4 members: pact, arbiter, baton, sentinel."""
-        expected = {"pact", "arbiter", "baton", "sentinel"}
+        """ExportFormat has exactly five supported formats."""
+        expected = {"pact", "arbiter", "baton", "sentinel", "retention"}
         members = {m.value if hasattr(m, "value") else str(m) for m in ExportFormat}
         assert members == expected
-        assert len(list(ExportFormat)) == 4
+        assert len(list(ExportFormat)) == 5
+
+    def test_export_format_matches_contracts(self):
+        contracts = Path(__file__).resolve().parents[2] / "contracts"
+        formats = [member.value for member in ExportFormat]
+        for component in ("root", "cli"):
+            directory = contracts / component
+            schema = json.loads((directory / "interface.json").read_text(encoding="utf-8"))
+            (enum,) = [t for t in schema["types"] if t["name"] == "ExportFormat"]
+            assert enum["variants"] == formats, component
+
+            # The Python contracts are declarations without runtime imports.
+            path = directory / "interface.py"
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            (declaration,) = [
+                node for node in tree.body
+                if isinstance(node, ast.ClassDef) and node.name == "ExportFormat"
+            ]
+            members = [node for node in declaration.body if isinstance(node, ast.Assign)]
+            assert [node.targets[0].id for node in members] == list(ExportFormat.__members__), path
+            assert [ast.literal_eval(node.value) for node in members] == formats, path
 
     def test_plan_status_members(self):
         """PlanStatus has exactly 3 members: pending, approved, rejected."""
@@ -578,7 +545,6 @@ class TestEnums:
 # Tests: Type / Struct construction
 # ===========================================================================
 
-@skip_no_ledger
 class TestTypes:
 
     def test_violation_construction(self):
@@ -622,7 +588,7 @@ class TestTypes:
         if hasattr(err, "exit_code"):
             assert err.exit_code == 1
 
-    @pytest.mark.skipif(BootstrapError is None, reason="BootstrapError not importable")
+    @requires_root("ledger.BootstrapError")
     def test_bootstrap_error_has_config_path(self):
         """BootstrapError has config_path field."""
         v = Violation(severity=Severity.error, message="boot fail", code="BOOT", path="/x", context={})
@@ -637,7 +603,7 @@ class TestTypes:
             err = BootstrapError("bootstrap failed", [v], "/my/config.yaml", 2)
         assert hasattr(err, "config_path")
 
-    @pytest.mark.skipif(VersionInfo is None, reason="VersionInfo not importable")
+    @requires_root("ledger.VersionInfo")
     def test_version_info_fields(self):
         """VersionInfo has version, python_version, pydantic_version fields."""
         try:
@@ -653,10 +619,9 @@ class TestTypes:
 # Tests: Protocol definitions
 # ===========================================================================
 
-@skip_no_ledger
 class TestProtocols:
 
-    @pytest.mark.skipif(RegistryProtocol is None, reason="RegistryProtocol not importable")
+    @requires_root("ledger.RegistryProtocol")
     def test_registry_protocol_methods(self):
         """RegistryProtocol defines expected method names."""
         expected_methods = [
@@ -669,7 +634,7 @@ class TestProtocols:
             assert hasattr(RegistryProtocol, method) or method in getattr(RegistryProtocol, "__annotations__", {}), \
                 f"RegistryProtocol missing method: {method}"
 
-    @pytest.mark.skipif(MigrationProtocol is None, reason="MigrationProtocol not importable")
+    @requires_root("ledger.MigrationProtocol")
     def test_migration_protocol_methods(self):
         """MigrationProtocol defines expected method names."""
         expected_methods = [
@@ -680,7 +645,7 @@ class TestProtocols:
             assert hasattr(MigrationProtocol, method) or method in getattr(MigrationProtocol, "__annotations__", {}), \
                 f"MigrationProtocol missing method: {method}"
 
-    @pytest.mark.skipif(ExportProtocol is None, reason="ExportProtocol not importable")
+    @requires_root("ledger.ExportProtocol")
     def test_export_protocol_methods(self):
         """ExportProtocol defines expected method names."""
         expected_methods = [
@@ -691,7 +656,7 @@ class TestProtocols:
             assert hasattr(ExportProtocol, method) or method in getattr(ExportProtocol, "__annotations__", {}), \
                 f"ExportProtocol missing method: {method}"
 
-    @pytest.mark.skipif(MockProtocol is None, reason="MockProtocol not importable")
+    @requires_root("ledger.MockProtocol")
     def test_mock_protocol_methods(self):
         """MockProtocol defines expected method names."""
         expected_methods = ["generate_mock_records", "resolve_seed"]
@@ -699,7 +664,7 @@ class TestProtocols:
             assert hasattr(MockProtocol, method) or method in getattr(MockProtocol, "__annotations__", {}), \
                 f"MockProtocol missing method: {method}"
 
-    @pytest.mark.skipif(ConfigProtocol is None, reason="ConfigProtocol not importable")
+    @requires_root("ledger.ConfigProtocol")
     def test_config_protocol_methods(self):
         """ConfigProtocol defines expected method names."""
         expected_methods = [
@@ -711,7 +676,7 @@ class TestProtocols:
             assert hasattr(ConfigProtocol, method) or method in getattr(ConfigProtocol, "__annotations__", {}), \
                 f"ConfigProtocol missing method: {method}"
 
-    @pytest.mark.skipif(ApiProtocol is None, reason="ApiProtocol not importable")
+    @requires_root("ledger.ApiProtocol")
     def test_api_protocol_methods(self):
         """ApiProtocol defines expected method names."""
         expected_methods = ["create_app", "serve_cli"]
@@ -724,7 +689,7 @@ class TestProtocols:
 # Tests: Public exports (__all__)
 # ===========================================================================
 
-@skip_no_ledger
+@requires_root("ledger")
 class TestPublicExports:
 
     EXPECTED_EXPORTS = [
@@ -752,10 +717,9 @@ class TestPublicExports:
         """Every name documented in PublicExports is accessible from the ledger package."""
         assert hasattr(ledger, name), f"ledger.{name} is not accessible"
 
+    @requires_root("ledger.__all__")
     def test_all_exports_listed_in_dunder_all(self):
         """The ledger __all__ contains all expected public names."""
-        if not hasattr(ledger, "__all__"):
-            pytest.skip("ledger.__all__ not defined")
         all_set = set(ledger.__all__)
         for name in self.EXPECTED_EXPORTS:
             assert name in all_set, f"'{name}' missing from ledger.__all__"
@@ -770,10 +734,9 @@ class TestPublicExports:
                 # It should exist (basic sanity)
                 assert obj is not None or name == "__version__"
 
+    @requires_root("ledger.__all__")
     def test_create_ledger_is_sole_entry_point(self):
         """create_ledger is the sole public factory in __all__; no other 'create_*' or 'build_*' constructors."""
-        if not hasattr(ledger, "__all__"):
-            pytest.skip("ledger.__all__ not defined")
         factory_names = [n for n in ledger.__all__ if n.startswith("create_") or n.startswith("build_")]
         assert factory_names == ["create_ledger"], \
             f"Expected only create_ledger as factory, found: {factory_names}"
@@ -783,15 +746,12 @@ class TestPublicExports:
 # Tests: Cross-cutting invariants
 # ===========================================================================
 
-@skip_no_ledger
 class TestInvariants:
 
+    @requires_root("ledger.types")
     def test_enums_defined_once_in_types(self):
         """All shared enums are defined in ledger.types (not redefined elsewhere)."""
-        try:
-            from ledger import types as ledger_types
-        except ImportError:
-            pytest.skip("ledger.types not importable")
+        from ledger import types as ledger_types
 
         for enum_name in ["Severity", "BackendType", "ExportFormat", "PlanStatus", "ClassificationTier"]:
             assert hasattr(ledger_types, enum_name), f"{enum_name} not found in ledger.types"
@@ -802,12 +762,10 @@ class TestInvariants:
                 assert root_obj is types_obj, \
                     f"ledger.{enum_name} is not the same object as ledger.types.{enum_name} — possible redefinition"
 
+    @requires_root("ledger.types")
     def test_violation_defined_once_in_types(self):
         """Violation model is defined exactly once in ledger.types."""
-        try:
-            from ledger import types as ledger_types
-        except ImportError:
-            pytest.skip("ledger.types not importable")
+        from ledger import types as ledger_types
         assert hasattr(ledger_types, "Violation")
         root_violation = getattr(ledger, "Violation", None)
         if root_violation is not None:
@@ -817,17 +775,29 @@ class TestInvariants:
         """LedgerError is an Exception subclass (the base for all domain errors)."""
         assert issubclass(LedgerError, Exception)
 
-    @pytest.mark.skipif(BootstrapError is None, reason="BootstrapError not importable")
+    @requires_root("ledger.BootstrapError")
     def test_bootstrap_error_inherits_ledger_error(self):
         """BootstrapError inherits from LedgerError."""
         assert issubclass(BootstrapError, LedgerError)
 
-    def test_all_validation_returns_all_violations(self):
-        """Violations are collected comprehensively — the Violation type supports list aggregation."""
-        v1 = Violation(severity=Severity.error, message="a", code="A", path="/a", context={})
-        v2 = Violation(severity=Severity.warning, message="b", code="B", path="/b", context={})
-        violations = [v1, v2]
+    def test_all_validation_returns_all_violations(self, tmp_path):
+        """A conflict must not hide a missing classification on the same field."""
+        registry.init(tmp_path)
+        backend = registry.BackendMetadata(
+            backend_id="sample",
+            backend_type=BackendType.sqlite,
+            owner_component="test",
+            registered_at=datetime.now(timezone.utc),
+        )
+        registry.register_backend(tmp_path, backend, actor="test")
+        schema = b"columns:\n  email: {annotations: [pii, public]}\n"
+        registry.store_schema(tmp_path, backend.backend_id, "contacts", schema, actor="test")
+
+        violations = registry.validate_all(tmp_path).violations
+
         assert len(violations) == 2
-        # Violations should not deduplicate or filter
-        violations.append(Violation(severity=Severity.info, message="c", code="C", path="/c", context={}))
-        assert len(violations) == 3
+        assert all(isinstance(v, registry.Violation) for v in violations)
+        assert {(v.field, v.rule, v.severity) for v in violations} == {
+            ("email", "annotation_conflict", Severity.error),
+            ("email", "requires_unsatisfied", Severity.warning),
+        }

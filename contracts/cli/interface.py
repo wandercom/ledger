@@ -44,6 +44,7 @@ class ExportFormat(Enum):
     arbiter = "arbiter"
     baton = "baton"
     sentinel = "sentinel"
+    retention = "retention"  # Added in a06338f
 
 class MockPurpose(Enum):
     """Purpose classification for mock data generation."""
@@ -52,9 +53,10 @@ class MockPurpose(Enum):
 
 class Severity(Enum):
     """Severity level for a validation violation."""
-    error = "error"
-    warning = "warning"
     info = "info"
+    warning = "warning"
+    error = "error"
+    critical = "critical"
 
 class Violation:
     """A single validation violation with location, message, and severity."""
@@ -62,11 +64,16 @@ class Violation:
     message: str                             # required, Human-readable description of the violation.
     severity: Severity                       # required, Severity classification of this violation.
     code: str                                # required, Machine-readable error code, e.g. 'SCHEMA_TYPE_MISMATCH'.
+    context: dict = {}                       # optional, Additional structured key-value context for programmatic consumers. Keys and values are strings.
 
 class LedgerError:
-    """Domain error carrying one or more violations. Raised by domain modules, caught by the CLI group-level error handler."""
-    violations: list                         # required, length(min=1), Non-empty list of Violation structs.
-    exit_code: ExitCode                      # required, Exit code to use when surfacing this error to the terminal.
+    """Base error type for all Ledger domain errors. Carries one or more structured Violation instances plus an exit code for CLI surfacing. All subpackage-specific errors inherit from this. Raised by domain modules, caught by CLI and API error handlers."""
+    message: str                             # required, Top-level human-readable error summary.
+    violations: ViolationList                # required, length(len(value) >= 1), Complete list of all violations. Never truncated to just the first.
+    exit_code: int = 1                       # optional, Process exit code: 0=success, 1=domain error, 2=usage error, 3=config error, 130=keyboard interrupt.
+
+ViolationList = list[Violation]
+# A list of Violation instances. Used throughout the system to aggregate all findings.
 
 class CliContext:
     """Mutable context object threaded through Click commands via @click.pass_context. Implemented as a dataclass (not Pydantic) since it is internal and mutable. Carries resolved config path and lazy-loaded config."""
@@ -261,7 +268,7 @@ def cmd_schema_validate(
 
     Postconditions:
       - All violations are returned (not short-circuited at the first)
-      - Exit code is 0 if no error-severity violations, 1 otherwise
+      - Exit code is 1 for error or critical violations, 0 otherwise
       - Structured violation list written to stdout
 
     Errors:
@@ -292,7 +299,7 @@ def cmd_migrate_plan(
     Postconditions:
       - A migration plan is created with a unique plan_id
       - All gate violations are returned with severity levels
-      - Exit code is 0 if no error-severity gate violations, 1 otherwise
+      - Exit code is 1 for error or critical gate violations, 0 otherwise
 
     Errors:
       - file_not_found (LedgerError): The migration file path does not exist
@@ -304,7 +311,7 @@ def cmd_migrate_plan(
       - component_not_found (LedgerError): The component_id is not registered
           exit_code: 1
           code: COMPONENT_NOT_FOUND
-      - gate_violations (LedgerError): Migration gate checks produced error-severity violations
+      - gate_violations (LedgerError): Migration gate checks produced error or critical violations
           exit_code: 1
           code: GATE_VIOLATIONS
       - config_not_loaded (LedgerError): ledger.yaml not found or unparseable
@@ -340,7 +347,7 @@ def cmd_migrate_approve(
       - plan_already_approved (LedgerError): The plan has already been approved
           exit_code: 1
           code: PLAN_ALREADY_APPROVED
-      - outstanding_violations (LedgerError): The plan has unresolved error-severity gate violations
+      - outstanding_violations (LedgerError): The plan has unresolved error or critical gate violations
           exit_code: 1
           code: UNRESOLVED_VIOLATIONS
       - config_not_loaded (LedgerError): ledger.yaml not found or unparseable
@@ -358,7 +365,7 @@ def cmd_export(
     component_id: str = None,
 ) -> CommandResult:
     """
-    Subcommand `ledger export --format <pact|arbiter|baton|sentinel> [--component <id>]`. Exports Ledger data as contracts in the target format. Structured data to stdout. Requires config. Delegates to export.export_contracts.
+    Subcommand `ledger export --format <pact|arbiter|baton|sentinel|retention> [--component <id>]`. Writes structured data to stdout. Requires config. Uses export.export_retention_from_config for retention and export.export_contracts for other formats.
 
     Preconditions:
       - ctx.config is not None
@@ -511,7 +518,7 @@ def render_violations(
 
     Postconditions:
       - All violations are included in the output (none skipped)
-      - Violations are grouped by severity: errors first, then warnings, then info
+      - Violations and summary counts appear in descending severity order (critical, error, warning, info)
       - Output includes a summary line with counts per severity
 
     Side effects: none
