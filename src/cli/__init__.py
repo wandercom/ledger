@@ -1,4 +1,5 @@
 from cli.cli import (
+    __getattr__,
     cli_main,
     cmd_init,
     cmd_backend_add,
@@ -6,6 +7,7 @@ from cli.cli import (
     cmd_schema_show,
     cmd_schema_validate,
     cmd_schema_infer,
+    cmd_migrate_compare,
     cmd_migrate_plan,
     cmd_migrate_approve,
     cmd_export,
@@ -35,8 +37,6 @@ import config
 import registry
 import migration
 import export
-import mock
-import api
 import inference
 
 # ── Add thin dispatch stubs that the CLI calls and tests patch ──
@@ -95,18 +95,6 @@ if not hasattr(export, "export_retention_from_config"):
         """Stub: export retention policies."""
         return {"retention_rules": []}
     export.export_retention_from_config = _export_retention_from_config
-
-if not hasattr(mock, "generate_mock_data"):
-    def _generate_mock_data(cfg, backend_id, table, count, seed=None, purpose="default", **kwargs):
-        """Stub: generate mock data."""
-        return []
-    mock.generate_mock_data = _generate_mock_data
-
-if not hasattr(api, "start_server"):
-    def _start_server(cfg, **kwargs):
-        """Stub: start server."""
-        pass
-    api.start_server = _start_server
 
 # ── Inference stubs ──
 

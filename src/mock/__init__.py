@@ -28,3 +28,9 @@ from mock.mock import (
     get_classification_generator,
     validate_request,
 )
+
+
+def generate_mock_data(cfg: object, backend_id: str, table: str, count: int, seed: int | None = None,
+                       purpose: str = "default", **kwargs: object) -> list:
+    """Legacy mock command dispatch shim."""
+    return []

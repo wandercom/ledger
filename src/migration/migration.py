@@ -490,6 +490,35 @@ def compute_diff(parsed: ParsedMigration, registry: Any) -> SchemaDiff:
 # ── Gate Evaluation ────────────────────────────────────
 
 
+def structural_violations(op: ColumnOperation, ann: FieldAnnotation) -> list[GateViolation]:
+    """Evaluate the column rules that require only an operation and its field policy."""
+    violations: list[GateViolation] = []
+    # audit_field_drop: dropping an audit field
+    if ann.is_audit_field and op.op_type == OperationType.DROP_COLUMN:
+        rule = _RULE_MAP["audit_field_drop"]
+        violations.append(GateViolation(
+            rule_id=rule.condition_type,
+            severity=rule.decision,
+            table_name=op.table_name,
+            column_name=op.column_name,
+            message=f"Cannot drop audit field {op.column_name} on {op.table_name}",
+            context={"is_audit_field": True},
+        ))
+
+    # immutable_modify: modifying an immutable field
+    if ann.is_immutable and op.op_type == OperationType.ALTER_COLUMN:
+        rule = _RULE_MAP["immutable_modify"]
+        violations.append(GateViolation(
+            rule_id=rule.condition_type,
+            severity=rule.decision,
+            table_name=op.table_name,
+            column_name=op.column_name,
+            message=f"Cannot modify immutable field {op.column_name} on {op.table_name}",
+            context={"is_immutable": True},
+        ))
+    return violations
+
+
 def evaluate_gates(diff: SchemaDiff, component_context: ComponentContext) -> list[GateViolation]:
     """Evaluate gate rules against all diff entries. Returns ALL violations, never short-circuits."""
     if not diff.entries:
@@ -505,29 +534,7 @@ def evaluate_gates(diff: SchemaDiff, component_context: ComponentContext) -> lis
         if ann is None:
             continue
 
-        # audit_field_drop: dropping an audit field
-        if ann.is_audit_field and op.op_type == OperationType.DROP_COLUMN:
-            rule = _RULE_MAP["audit_field_drop"]
-            violations.append(GateViolation(
-                rule_id=rule.condition_type,
-                severity=rule.decision,
-                table_name=op.table_name,
-                column_name=op.column_name,
-                message=f"Cannot drop audit field {op.column_name} on {op.table_name}",
-                context={"is_audit_field": True},
-            ))
-
-        # immutable_modify: modifying an immutable field
-        if ann.is_immutable and op.op_type == OperationType.ALTER_COLUMN:
-            rule = _RULE_MAP["immutable_modify"]
-            violations.append(GateViolation(
-                rule_id=rule.condition_type,
-                severity=rule.decision,
-                table_name=op.table_name,
-                column_name=op.column_name,
-                message=f"Cannot modify immutable field {op.column_name} on {op.table_name}",
-                context={"is_immutable": True},
-            ))
+        violations.extend(structural_violations(op, ann))
 
         # encryption_removal: altering an encrypted field
         if ann.is_encrypted and op.op_type == OperationType.ALTER_COLUMN:
