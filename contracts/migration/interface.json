@@ -36,9 +36,9 @@
       "fields": [],
       "item_type": "",
       "variants": [
-        "PENDING",
-        "APPROVED",
-        "REJECTED"
+        "pending",
+        "approved",
+        "rejected"
       ],
       "inner_types": [],
       "description": "Lifecycle status of a migration plan."
@@ -657,7 +657,7 @@
           "type_ref": "PlanStatus",
           "required": true,
           "default": "",
-          "description": "The status the plan transitions to (APPROVED).",
+          "description": "The status the plan transitions to (approved).",
           "validators": []
         }
       ],
@@ -1006,7 +1006,7 @@
     },
     {
       "name": "create_plan",
-      "description": "Assembles a MigrationPlan from a SchemaDiff and list of GateViolations, computes the blast radius (affected tables + single-hop FK expansion from registry), assigns a UUID v4 plan_id, sets status to PENDING, and persists the plan as JSON to .ledger/plans/<plan_id>.json using atomic file write (write to temp, then rename).",
+      "description": "Assembles a MigrationPlan from a SchemaDiff and list of GateViolations, computes the blast radius (affected tables + single-hop FK expansion from registry), assigns a UUID v4 plan_id, sets status to pending, and persists the plan as JSON to .ledger/plans/<plan_id>.json using atomic file write (write to temp, then rename).",
       "inputs": [
         {
           "name": "diff",
@@ -1076,7 +1076,7 @@
       ],
       "postconditions": [
         "Returned MigrationPlan.plan_id is a valid UUID v4 string",
-        "Returned MigrationPlan.status is PENDING",
+        "Returned MigrationPlan.status is pending",
         "Returned MigrationPlan.overall_gate is the max severity across all violations, or AUTO_PROCEED if violations is empty",
         "Returned MigrationPlan.blast_radius includes all affected_tables from diff plus single-hop FK-referenced tables",
         "Blast radius does NOT include transitive FK references (single hop only)",
@@ -1108,7 +1108,7 @@
     },
     {
       "name": "approve_plan",
-      "description": "Records human approval for a HUMAN_GATE migration plan. Validates the plan exists and is in PENDING status with overall_gate == HUMAN_GATE, then transitions status to APPROVED, updates the plan JSON, and appends an ApprovalRecord to the changelog. Requires a --review reference and rationale.",
+      "description": "Records human approval for a HUMAN_GATE migration plan. Validates the plan exists and is in pending status with overall_gate == HUMAN_GATE, then transitions status to approved, updates the plan JSON, and appends an ApprovalRecord to the changelog. Requires a --review reference and rationale.",
       "inputs": [
         {
           "name": "plan_id",
@@ -1188,21 +1188,21 @@
         },
         {
           "name": "plan_already_approved",
-          "condition": "Plan status is already APPROVED",
+          "condition": "Plan status is already approved",
           "error_type": "InvalidPlanTransitionError",
           "error_data": {
-            "current_status": "APPROVED",
-            "requested_status": "APPROVED",
+            "current_status": "approved",
+            "requested_status": "approved",
             "message": "Plan is already approved"
           }
         },
         {
           "name": "plan_already_rejected",
-          "condition": "Plan status is REJECTED",
+          "condition": "Plan status is rejected",
           "error_type": "InvalidPlanTransitionError",
           "error_data": {
-            "current_status": "REJECTED",
-            "requested_status": "APPROVED",
+            "current_status": "rejected",
+            "requested_status": "approved",
             "message": "Cannot approve a rejected plan"
           }
         },
@@ -1211,8 +1211,8 @@
           "condition": "Plan overall_gate is BLOCKED — BLOCKED plans cannot be approved",
           "error_type": "InvalidPlanTransitionError",
           "error_data": {
-            "current_status": "PENDING",
-            "requested_status": "APPROVED",
+            "current_status": "pending",
+            "requested_status": "approved",
             "message": "Cannot approve a BLOCKED plan — migration must be modified to remove blocking violations"
           }
         },
@@ -1221,8 +1221,8 @@
           "condition": "Plan overall_gate is AUTO_PROCEED — does not require approval",
           "error_type": "InvalidPlanTransitionError",
           "error_data": {
-            "current_status": "PENDING",
-            "requested_status": "APPROVED",
+            "current_status": "pending",
+            "requested_status": "approved",
             "message": "AUTO_PROCEED plans do not require manual approval"
           }
         },
@@ -1239,11 +1239,11 @@
         "plan_id is a valid UUID v4",
         "reviewer, review_ref, and rationale are non-empty strings",
         "A plan file exists at plans_dir/<plan_id>.json",
-        "The plan's current status is PENDING",
+        "The plan's current status is pending",
         "The plan's overall_gate is HUMAN_GATE (BLOCKED plans cannot be approved; AUTO_PROCEED plans do not need approval)"
       ],
       "postconditions": [
-        "Returned MigrationPlan.status is APPROVED",
+        "Returned MigrationPlan.status is approved",
         "Returned MigrationPlan.updated_at reflects the approval timestamp",
         "The plan JSON file at plans_dir/<plan_id>.json is updated atomically with new status",
         "An ApprovalRecord is appended to the changelog",
@@ -1258,7 +1258,7 @@
         {
           "kind": "writes_file",
           "target": ".ledger/plans/<plan_id>.json",
-          "description": "Atomically updates the plan JSON file with APPROVED status and updated_at timestamp."
+          "description": "Atomically updates the plan JSON file with approved status and updated_at timestamp."
         },
         {
           "kind": "writes_file",
@@ -1366,7 +1366,7 @@
   },
   "invariants": [
     "Gate decisions are totally ordered: AUTO_PROCEED < HUMAN_GATE < BLOCKED. The overall gate for a plan is always the highest-severity gate across all violations.",
-    "Plan status transitions are strictly: PENDING -> APPROVED or PENDING -> REJECTED. No other transitions are valid. APPROVED and REJECTED are terminal states.",
+    "A pending plan can become approved or rejected. Both approved and rejected are terminal states.",
     "Blast radius includes all directly affected tables from the parsed migration plus single-hop FK-referenced tables from registry annotations. Transitive FK chasing is never performed.",
     "SQL parsing uses regex extraction only — no full SQL parser. Only ALTER TABLE with ADD COLUMN, DROP COLUMN, and ALTER COLUMN operations are recognized.",
     "Schema YAML and SQL source content are never normalized, reformatted, or reordered during parsing.",

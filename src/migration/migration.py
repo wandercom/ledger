@@ -32,9 +32,16 @@ class GateDecision(str, Enum):
 
 
 class PlanStatus(str, Enum):
-    PENDING = "PENDING"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+
+    @classmethod
+    def _missing_(cls, value: object) -> PlanStatus | None:
+        """Accept uppercase values from older plan files and approval records."""
+        if isinstance(value, str) and value.isupper():
+            return cls.__members__.get(value.lower())
+        return None
 
 
 class ViolationSeverity(str, Enum):
@@ -636,7 +643,7 @@ def create_plan(
         violations=violations,
         overall_gate=overall_gate,
         blast_radius=sorted(blast_radius_set),
-        status=PlanStatus.PENDING,
+        status=PlanStatus.pending,
         created_at=now,
         updated_at=now,
         source_path=diff.source_path,
@@ -728,23 +735,23 @@ def _approve_plan_locked(
     rationale: str,
     plans_dir: str,
 ) -> MigrationPlan:
-    """Approve a HUMAN_GATE PENDING plan."""
+    """Approve a pending HUMAN_GATE plan."""
     plan = load_plan(plan_id, plans_dir)
 
     # Check status transitions
-    if plan.status == PlanStatus.APPROVED:
+    if plan.status == PlanStatus.approved:
         raise InvalidPlanTransitionError(
             plan_id=plan_id,
-            current_status=PlanStatus.APPROVED,
-            requested_status=PlanStatus.APPROVED,
+            current_status=PlanStatus.approved,
+            requested_status=PlanStatus.approved,
             message="Plan is already approved",
         )
 
-    if plan.status == PlanStatus.REJECTED:
+    if plan.status == PlanStatus.rejected:
         raise InvalidPlanTransitionError(
             plan_id=plan_id,
-            current_status=PlanStatus.REJECTED,
-            requested_status=PlanStatus.APPROVED,
+            current_status=PlanStatus.rejected,
+            requested_status=PlanStatus.approved,
             message="Cannot approve a rejected plan",
         )
 
@@ -752,29 +759,29 @@ def _approve_plan_locked(
     if plan.overall_gate == GateDecision.BLOCKED:
         raise InvalidPlanTransitionError(
             plan_id=plan_id,
-            current_status=PlanStatus.PENDING,
-            requested_status=PlanStatus.APPROVED,
+            current_status=PlanStatus.pending,
+            requested_status=PlanStatus.approved,
             message="Cannot approve a BLOCKED plan — migration must be modified to remove blocking violations",
         )
 
     if plan.overall_gate == GateDecision.AUTO_PROCEED:
         raise InvalidPlanTransitionError(
             plan_id=plan_id,
-            current_status=PlanStatus.PENDING,
-            requested_status=PlanStatus.APPROVED,
+            current_status=PlanStatus.pending,
+            requested_status=PlanStatus.approved,
             message="AUTO_PROCEED plans do not require manual approval",
         )
 
-    # Transition to APPROVED
+    # Transition to approved
     now = datetime.now(timezone.utc).isoformat()
-    plan.status = PlanStatus.APPROVED
+    plan.status = PlanStatus.approved
     plan.updated_at = now
 
     # Persist updated plan
     plan_path = os.path.join(plans_dir, f"{plan_id}.json")
     record = ApprovalRecord(
         plan_id=plan_id, reviewer=reviewer, review_reference=review_ref,
-        rationale=rationale, timestamp=now, new_status=PlanStatus.APPROVED,
+        rationale=rationale, timestamp=now, new_status=PlanStatus.approved,
     )
     changelog_path = os.path.join(plans_dir, "changelog.jsonl")
     with open(changelog_path, "a+") as changelog:

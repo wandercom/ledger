@@ -45,7 +45,7 @@ def test_concurrent_approval_has_one_audit_record(tmp_path):
     assert records[0].plan_id == plan.plan_id
     assert records[0].review_reference == 'REVIEW-1'
     assert records[0].rationale == 'Inspected migration'
-    assert load_plan(plan.plan_id, str(tmp_path)).status == PlanStatus.APPROVED
+    assert load_plan(plan.plan_id, str(tmp_path)).status == PlanStatus.approved
 
 
 def test_failed_plan_write_keeps_pending_plan_and_no_success_record(tmp_path):
@@ -54,5 +54,5 @@ def test_failed_plan_write_keeps_pending_plan_and_no_success_record(tmp_path):
             plan_id=plan.plan_id, target_path=str(tmp_path), message='write failed')):
         with pytest.raises(PlanPersistenceError):
             approve_plan(plan.plan_id, 'alice', 'REVIEW-1', 'Inspected migration', str(tmp_path))
-    assert load_plan(plan.plan_id, str(tmp_path)).status == PlanStatus.PENDING
+    assert load_plan(plan.plan_id, str(tmp_path)).status == PlanStatus.pending
     assert (tmp_path / 'changelog.jsonl').read_text() == ''

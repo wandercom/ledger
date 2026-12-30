@@ -462,7 +462,7 @@ def plans_dir(tmp_path):
 
 def _make_plan_json(
     plan_id,
-    status=PlanStatus.PENDING,
+    status=PlanStatus.pending,
     overall_gate=GateDecision.HUMAN_GATE,
     diff=None,
     violations=None,
@@ -853,7 +853,7 @@ class TestCreatePlan:
         ]
         result = create_plan(sample_diff_public, violations, mock_registry_with_fk, plans_dir)
 
-        assert result.status == PlanStatus.PENDING
+        assert result.status == PlanStatus.pending
         assert result.overall_gate == GateDecision.HUMAN_GATE
         # Validate UUID v4
         parsed_uuid = uuid.UUID(result.plan_id, version=4)
@@ -865,7 +865,7 @@ class TestCreatePlan:
         result = create_plan(sample_diff_public, [], mock_registry_empty, plans_dir)
 
         assert result.overall_gate == GateDecision.AUTO_PROCEED
-        assert result.status == PlanStatus.PENDING
+        assert result.status == PlanStatus.pending
 
     def test_create_plan_overall_gate_is_max_severity(
         self, sample_diff_public, mock_registry_empty, plans_dir
@@ -978,7 +978,7 @@ class TestCreatePlan:
         loaded = load_plan(created.plan_id, plans_dir)
 
         assert loaded.plan_id == created.plan_id
-        assert loaded.status == PlanStatus.PENDING
+        assert loaded.status == PlanStatus.pending
         assert loaded.overall_gate == created.overall_gate
 
 
@@ -992,23 +992,23 @@ class TestApprovePlan:
 
     def test_approve_human_gate_pending(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.HUMAN_GATE)
 
         result = approve_plan(plan_id, "alice", "PR-123", "Reviewed and safe", plans_dir)
-        assert result.status == PlanStatus.APPROVED
+        assert result.status == PlanStatus.approved
 
     def test_approve_updated_at_changes(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.HUMAN_GATE)
 
         result = approve_plan(plan_id, "bob", "PR-456", "Approved after review", plans_dir)
         # updated_at should be different from created_at (or at least set to approval time)
         assert result.updated_at is not None
-        assert result.status == PlanStatus.APPROVED
+        assert result.status == PlanStatus.approved
 
     def test_approve_preserves_plan_id_and_gate(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.HUMAN_GATE)
 
         result = approve_plan(plan_id, "alice", "PR-789", "Approved", plans_dir)
         assert result.plan_id == plan_id
@@ -1016,14 +1016,14 @@ class TestApprovePlan:
 
     def test_approve_file_updated(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.HUMAN_GATE)
 
         approve_plan(plan_id, "alice", "PR-100", "OK", plans_dir)
 
         plan_file = os.path.join(plans_dir, f"{plan_id}.json")
         assert os.path.exists(plan_file)
         loaded = load_plan(plan_id, plans_dir)
-        assert loaded.status == PlanStatus.APPROVED
+        assert loaded.status == PlanStatus.approved
 
     def test_approve_error_plan_not_found(self, plans_dir):
         fake_id = "00000000-0000-4000-8000-000000000000"
@@ -1032,21 +1032,21 @@ class TestApprovePlan:
 
     def test_approve_error_already_approved(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.APPROVED, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.approved, overall_gate=GateDecision.HUMAN_GATE)
 
         with pytest.raises((InvalidPlanTransitionError, Exception)):
             approve_plan(plan_id, "alice", "PR-2", "reason", plans_dir)
 
     def test_approve_error_already_rejected(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.REJECTED, overall_gate=GateDecision.HUMAN_GATE)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.rejected, overall_gate=GateDecision.HUMAN_GATE)
 
         with pytest.raises((InvalidPlanTransitionError, Exception)):
             approve_plan(plan_id, "alice", "PR-3", "reason", plans_dir)
 
     def test_approve_error_plan_blocked(self, plans_dir):
         plan_id = str(uuid.uuid4())
-        _seed_plan(plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.BLOCKED)
+        _seed_plan(plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.BLOCKED)
 
         with pytest.raises((InvalidPlanTransitionError, Exception)):
             approve_plan(plan_id, "alice", "PR-4", "reason", plans_dir)
@@ -1054,7 +1054,7 @@ class TestApprovePlan:
     def test_approve_error_plan_auto_proceed(self, plans_dir):
         plan_id = str(uuid.uuid4())
         _seed_plan(
-            plans_dir, plan_id, status=PlanStatus.PENDING, overall_gate=GateDecision.AUTO_PROCEED
+            plans_dir, plan_id, status=PlanStatus.pending, overall_gate=GateDecision.AUTO_PROCEED
         )
 
         with pytest.raises((InvalidPlanTransitionError, Exception)):
@@ -1065,7 +1065,7 @@ class TestApprovePlan:
         # Test APPROVED is terminal
         plan_id_approved = str(uuid.uuid4())
         _seed_plan(
-            plans_dir, plan_id_approved, status=PlanStatus.APPROVED, overall_gate=GateDecision.HUMAN_GATE
+            plans_dir, plan_id_approved, status=PlanStatus.approved, overall_gate=GateDecision.HUMAN_GATE
         )
         with pytest.raises(Exception):
             approve_plan(plan_id_approved, "alice", "PR-6", "re-approve", plans_dir)
@@ -1073,7 +1073,7 @@ class TestApprovePlan:
         # Test REJECTED is terminal
         plan_id_rejected = str(uuid.uuid4())
         _seed_plan(
-            plans_dir, plan_id_rejected, status=PlanStatus.REJECTED, overall_gate=GateDecision.HUMAN_GATE
+            plans_dir, plan_id_rejected, status=PlanStatus.rejected, overall_gate=GateDecision.HUMAN_GATE
         )
         with pytest.raises(Exception):
             approve_plan(plan_id_rejected, "alice", "PR-7", "approve rejected", plans_dir)
@@ -1092,7 +1092,7 @@ class TestLoadPlan:
         result = load_plan(created.plan_id, plans_dir)
 
         assert result.plan_id == created.plan_id
-        assert result.status == PlanStatus.PENDING
+        assert result.status == PlanStatus.pending
 
     def test_load_plan_not_found(self, plans_dir):
         fake_id = "00000000-0000-4000-8000-000000000001"
@@ -1165,14 +1165,14 @@ class TestInvariants:
     def test_plan_status_only_valid_transitions(self):
         """Plan status transitions: PENDING → APPROVED or PENDING → REJECTED only."""
         valid_transitions = {
-            PlanStatus.PENDING: {PlanStatus.APPROVED, PlanStatus.REJECTED},
+            PlanStatus.pending: {PlanStatus.approved, PlanStatus.rejected},
         }
         # APPROVED and REJECTED are terminal
-        assert PlanStatus.APPROVED not in valid_transitions or len(
-            valid_transitions.get(PlanStatus.APPROVED, set())
+        assert PlanStatus.approved not in valid_transitions or len(
+            valid_transitions.get(PlanStatus.approved, set())
         ) == 0
-        assert PlanStatus.REJECTED not in valid_transitions or len(
-            valid_transitions.get(PlanStatus.REJECTED, set())
+        assert PlanStatus.rejected not in valid_transitions or len(
+            valid_transitions.get(PlanStatus.rejected, set())
         ) == 0
 
     def test_gate_decision_max_severity_logic(self):

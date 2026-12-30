@@ -780,7 +780,7 @@ class TestGoodhartApprovePlan:
                 "Approved",
                 tmpdir,
             )
-            assert approved.status == PlanStatus.APPROVED
+            assert approved.status == PlanStatus.approved
             # updated_at should reflect the approval time, which should be >= created_at
             created = datetime.fromisoformat(approved.created_at.replace("Z", "+00:00"))
             updated = datetime.fromisoformat(approved.updated_at.replace("Z", "+00:00"))
