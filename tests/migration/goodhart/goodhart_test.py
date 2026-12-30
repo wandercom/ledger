@@ -9,7 +9,7 @@ import json
 import os
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
@@ -768,11 +768,19 @@ class TestGoodhartApprovePlan:
             assert found, "Approval record not found in changelog"
 
     def test_goodhart_approve_updated_at_after_created_at(self):
-        """After approval, updated_at must differ from created_at."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        """Approval preserves creation time and records the exact approval time."""
+        creation_time = datetime(2025, 1, 1, 10, tzinfo=timezone.utc)
+        approval_time = datetime(2025, 1, 1, 11, tzinfo=timezone.utc)
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("migration.migration.datetime") as clock,
+        ):
+            clock.now.return_value = creation_time
             plan = self._create_human_gate_plan(tmpdir)
-            import time
-            time.sleep(0.01)  # Ensure time passes
+            assert datetime.fromisoformat(plan.created_at) == creation_time
+            assert plan.updated_at == plan.created_at
+
+            clock.now.return_value = approval_time
             approved = approve_plan(
                 plan.plan_id,
                 "reviewer@test.com",
@@ -781,9 +789,10 @@ class TestGoodhartApprovePlan:
                 tmpdir,
             )
             assert approved.status == PlanStatus.approved
-            # updated_at should reflect the approval time, which should be >= created_at
             created = datetime.fromisoformat(approved.created_at.replace("Z", "+00:00"))
             updated = datetime.fromisoformat(approved.updated_at.replace("Z", "+00:00"))
+            assert created == creation_time
+            assert updated == approval_time
             assert updated >= created
 
 

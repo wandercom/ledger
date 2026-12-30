@@ -1162,18 +1162,31 @@ class TestLoadPlan:
 class TestInvariants:
     """Cross-cutting invariant tests from the contract."""
 
-    def test_plan_status_only_valid_transitions(self):
-        """Plan status transitions: PENDING → APPROVED or PENDING → REJECTED only."""
-        valid_transitions = {
-            PlanStatus.pending: {PlanStatus.approved, PlanStatus.rejected},
-        }
-        # APPROVED and REJECTED are terminal
-        assert PlanStatus.approved not in valid_transitions or len(
-            valid_transitions.get(PlanStatus.approved, set())
-        ) == 0
-        assert PlanStatus.rejected not in valid_transitions or len(
-            valid_transitions.get(PlanStatus.rejected, set())
-        ) == 0
+    def test_plan_status_only_valid_transitions(
+        self, sample_diff_tier_mismatch, component_context_public, mock_registry_empty, plans_dir
+    ):
+        """Only pending plans can be approved. Both terminal states must persist."""
+        violations = evaluate_gates(sample_diff_tier_mismatch, component_context_public)
+        plan = create_plan(sample_diff_tier_mismatch, violations, mock_registry_empty, plans_dir)
+        assert plan.status == PlanStatus.pending
+        assert load_plan(plan.plan_id, plans_dir).status == PlanStatus.pending
+
+        approved = approve_plan(plan.plan_id, "reviewer", "REF-1", "Reviewed", plans_dir)
+        assert approved.status == PlanStatus.approved
+
+        # The migration API can load rejected plans but has no rejection operation.
+        rejected_id = str(uuid.uuid4())
+        _seed_plan(plans_dir, rejected_id, status=PlanStatus.rejected)
+        for plan_id, status in (
+            (plan.plan_id, PlanStatus.approved),
+            (rejected_id, PlanStatus.rejected),
+        ):
+            assert load_plan(plan_id, plans_dir).status == status
+            with pytest.raises(InvalidPlanTransitionError) as error:
+                approve_plan(plan_id, "reviewer", "REF-2", "Reviewed again", plans_dir)
+            assert error.value.current_status == status
+            assert error.value.requested_status == PlanStatus.approved
+            assert load_plan(plan_id, plans_dir).status == status
 
     def test_gate_decision_max_severity_logic(self):
         """Overall gate must be the max severity across violations."""
