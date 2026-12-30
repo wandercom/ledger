@@ -58,10 +58,11 @@
         "pact",
         "arbiter",
         "baton",
-        "sentinel"
+        "sentinel",
+        "retention"
       ],
       "inner_types": [],
-      "description": "Target contract formats for the export command."
+      "description": "Target contract formats for the export command. Commit a06338f added retention."
     },
     {
       "name": "MockPurpose",
@@ -1035,7 +1036,7 @@
     },
     {
       "name": "cmd_export",
-      "description": "Subcommand `ledger export --format <pact|arbiter|baton|sentinel> [--component <id>]`. Exports Ledger data as contracts in the target format. Structured data to stdout. Requires config. Delegates to export.export_contracts.",
+      "description": "Subcommand `ledger export --format <pact|arbiter|baton|sentinel|retention> [--component <id>]`. Writes structured data to stdout. Requires config. Uses export.export_retention_from_config for retention and export.export_contracts for other formats.",
       "inputs": [
         {
           "name": "ctx",

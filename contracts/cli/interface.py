@@ -44,6 +44,7 @@ class ExportFormat(Enum):
     arbiter = "arbiter"
     baton = "baton"
     sentinel = "sentinel"
+    retention = "retention"  # Added in a06338f
 
 class MockPurpose(Enum):
     """Purpose classification for mock data generation."""
@@ -360,7 +361,7 @@ def cmd_export(
     component_id: str = None,
 ) -> CommandResult:
     """
-    Subcommand `ledger export --format <pact|arbiter|baton|sentinel> [--component <id>]`. Exports Ledger data as contracts in the target format. Structured data to stdout. Requires config. Delegates to export.export_contracts.
+    Subcommand `ledger export --format <pact|arbiter|baton|sentinel|retention> [--component <id>]`. Writes structured data to stdout. Requires config. Uses export.export_retention_from_config for retention and export.export_contracts for other formats.
 
     Preconditions:
       - ctx.config is not None

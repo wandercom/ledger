@@ -10,6 +10,8 @@ config path resolution, import graph validation, enum types, struct types,
 protocol definitions, and key invariants.
 """
 
+import ast
+import json
 import os
 import sys
 import platform
@@ -482,11 +484,31 @@ class TestEnums:
         assert len(list(BackendType)) == 8
 
     def test_export_format_members(self):
-        """ExportFormat has exactly 4 members: pact, arbiter, baton, sentinel."""
-        expected = {"pact", "arbiter", "baton", "sentinel"}
+        """ExportFormat has exactly five supported formats."""
+        expected = {"pact", "arbiter", "baton", "sentinel", "retention"}
         members = {m.value if hasattr(m, "value") else str(m) for m in ExportFormat}
         assert members == expected
-        assert len(list(ExportFormat)) == 4
+        assert len(list(ExportFormat)) == 5
+
+    def test_export_format_matches_contracts(self):
+        contracts = Path(__file__).resolve().parents[2] / "contracts"
+        formats = [member.value for member in ExportFormat]
+        for component in ("root", "cli"):
+            directory = contracts / component
+            schema = json.loads((directory / "interface.json").read_text(encoding="utf-8"))
+            (enum,) = [t for t in schema["types"] if t["name"] == "ExportFormat"]
+            assert enum["variants"] == formats, component
+
+            # The Python contracts are declarations without runtime imports.
+            path = directory / "interface.py"
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            (declaration,) = [
+                node for node in tree.body
+                if isinstance(node, ast.ClassDef) and node.name == "ExportFormat"
+            ]
+            members = [node for node in declaration.body if isinstance(node, ast.Assign)]
+            assert [node.targets[0].id for node in members] == list(ExportFormat.__members__), path
+            assert [ast.literal_eval(node.value) for node in members] == formats, path
 
     def test_plan_status_members(self):
         """PlanStatus has exactly 3 members: pending, approved, rejected."""

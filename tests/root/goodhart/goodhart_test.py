@@ -173,7 +173,8 @@ class TestGoodhartEnumIterationAndLength:
         assert len(BackendType) == 8
 
     def test_goodhart_export_format_len(self):
-        assert len(ExportFormat) == 4
+        assert len(ExportFormat) == 5
+        assert set(ExportFormat.__members__) == {"pact", "arbiter", "baton", "sentinel", "retention"}
 
     def test_goodhart_plan_status_len(self):
         assert len(PlanStatus) == 3
