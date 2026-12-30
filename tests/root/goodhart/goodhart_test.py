@@ -13,6 +13,7 @@ import enum
 import typing
 import tempfile
 import textwrap
+from datetime import datetime, timezone
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
@@ -20,6 +21,7 @@ from types import MappingProxyType
 
 import pytest
 
+import registry
 from cli import ExportFormat, LedgerError, Severity, Violation
 from config import ClassificationTier
 from migration import PlanStatus
@@ -254,7 +256,7 @@ class TestGoodhartLedgerError:
     def test_goodhart_ledger_error_is_exception(self):
         assert issubclass(LedgerError, Exception)
 
-    def test_goodhart_ledger_error_raisable(self):
+    def test_goodhart_ledger_error_raisable(self, tmp_path):
         v = Violation(
             severity=Severity.error,
             message="test",
@@ -265,6 +267,12 @@ class TestGoodhartLedgerError:
         err = LedgerError(message="boom", violations=[v], exit_code=1)
         with pytest.raises(LedgerError):
             raise err
+
+        # Callers must also be able to catch a domain failure by its base type.
+        with pytest.raises(LedgerError) as caught:
+            registry.validate_all(tmp_path)
+        assert isinstance(caught.value, registry.LedgerNotInitializedError)
+        assert caught.value.violations
 
     def test_goodhart_ledger_error_violations_are_violation_instances(self):
         v1 = Violation(severity=Severity.error, message="a", code="A", path="/a", context={})
@@ -312,18 +320,36 @@ class TestGoodhartBootstrapError:
 # ===========================================================================
 
 class TestGoodhartViolationList:
-    """ViolationList should support standard list operations."""
+    """Validation collects a list of findings across fields."""
 
-    def test_goodhart_violation_list_append_and_extend(self):
-        vl = []  # ViolationList is just a list alias
-        v1 = Violation(severity=Severity.info, message="a", code="A", path="/", context={})
-        v2 = Violation(severity=Severity.warning, message="b", code="B", path="/", context={})
-        v3 = Violation(severity=Severity.error, message="c", code="C", path="/", context={})
-        vl.append(v1)
-        assert len(vl) == 1
-        vl.extend([v2, v3])
-        assert len(vl) == 3
-        assert all(isinstance(v, Violation) for v in vl)
+    def test_goodhart_violation_list_append_and_extend(self, tmp_path):
+        """Keep repeated conflicts on different fields and the later warning."""
+        registry.init(tmp_path)
+        backend = registry.BackendMetadata(
+            backend_id="sample",
+            backend_type=BackendType.sqlite,
+            owner_component="test",
+            registered_at=datetime.now(timezone.utc),
+        )
+        registry.register_backend(tmp_path, backend, actor="test")
+        schema = (
+            b"columns:\n"
+            b"  status: {annotations: [immutable, mutable]}\n"
+            b"  token: {annotations: [encrypted_at_rest, public, classification]}\n"
+            b"  updated: {annotations: [audit_field]}\n"
+        )
+        registry.store_schema(tmp_path, backend.backend_id, "records", schema, actor="test")
+
+        violations = registry.validate_all(tmp_path).violations
+
+        assert isinstance(violations, list)
+        assert len(violations) == 3
+        assert all(isinstance(v, registry.Violation) for v in violations)
+        assert {(v.field, v.rule, v.severity) for v in violations} == {
+            ("status", "annotation_conflict", Severity.error),
+            ("token", "annotation_conflict", Severity.error),
+            ("updated", "requires_unsatisfied", Severity.warning),
+        }
 
 
 # ===========================================================================

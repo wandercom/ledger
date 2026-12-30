@@ -16,6 +16,7 @@ import os
 import sys
 import platform
 import importlib
+from datetime import datetime, timezone
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
@@ -23,6 +24,7 @@ from types import MappingProxyType
 
 import pytest
 
+import registry
 from cli import ExportFormat, LedgerError, Severity, Violation
 from config import ClassificationTier
 from migration import PlanStatus
@@ -778,12 +780,24 @@ class TestInvariants:
         """BootstrapError inherits from LedgerError."""
         assert issubclass(BootstrapError, LedgerError)
 
-    def test_all_validation_returns_all_violations(self):
-        """Violations are collected comprehensively — the Violation type supports list aggregation."""
-        v1 = Violation(severity=Severity.error, message="a", code="A", path="/a", context={})
-        v2 = Violation(severity=Severity.warning, message="b", code="B", path="/b", context={})
-        violations = [v1, v2]
+    def test_all_validation_returns_all_violations(self, tmp_path):
+        """A conflict must not hide a missing classification on the same field."""
+        registry.init(tmp_path)
+        backend = registry.BackendMetadata(
+            backend_id="sample",
+            backend_type=BackendType.sqlite,
+            owner_component="test",
+            registered_at=datetime.now(timezone.utc),
+        )
+        registry.register_backend(tmp_path, backend, actor="test")
+        schema = b"columns:\n  email: {annotations: [pii, public]}\n"
+        registry.store_schema(tmp_path, backend.backend_id, "contacts", schema, actor="test")
+
+        violations = registry.validate_all(tmp_path).violations
+
         assert len(violations) == 2
-        # Violations should not deduplicate or filter
-        violations.append(Violation(severity=Severity.info, message="c", code="C", path="/c", context={}))
-        assert len(violations) == 3
+        assert all(isinstance(v, registry.Violation) for v in violations)
+        assert {(v.field, v.rule, v.severity) for v in violations} == {
+            ("email", "annotation_conflict", Severity.error),
+            ("email", "requires_unsatisfied", Severity.warning),
+        }
