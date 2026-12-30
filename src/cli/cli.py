@@ -19,6 +19,7 @@ import yaml
 # Import the core domain modules so tests can patch cli.config, cli.registry, etc.
 import config
 import registry
+from registry import LedgerError
 import migration
 from migration.compare import compare_dumps
 import export
@@ -105,19 +106,6 @@ class CommandResult:
     data: Any
     message: str
     violations: list
-
-
-# ── Exceptions ────────────────────────────────────────
-
-
-class LedgerError(Exception):
-    def __init__(self, violations=None, exit_code=None):
-        self.violations = violations or []
-        self.exit_code = exit_code or ExitCode.DOMAIN_ERROR_1
-        messages = "; ".join(
-            getattr(v, "message", str(v)) for v in self.violations
-        )
-        super().__init__(messages)
 
 
 # ── Helpers ────────────────────────────────────────────

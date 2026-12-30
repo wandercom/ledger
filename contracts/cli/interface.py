@@ -67,9 +67,13 @@ class Violation:
     context: dict = {}                       # optional, Additional structured key-value context for programmatic consumers. Keys and values are strings.
 
 class LedgerError:
-    """Domain error carrying one or more violations. Raised by domain modules, caught by the CLI group-level error handler."""
-    violations: list                         # required, length(min=1), Non-empty list of Violation structs.
-    exit_code: ExitCode                      # required, Exit code to use when surfacing this error to the terminal.
+    """Base error type for all Ledger domain errors. Carries one or more structured Violation instances plus an exit code for CLI surfacing. All subpackage-specific errors inherit from this. Raised by domain modules, caught by CLI and API error handlers."""
+    message: str                             # required, Top-level human-readable error summary.
+    violations: ViolationList                # required, length(len(value) >= 1), Complete list of all violations. Never truncated to just the first.
+    exit_code: int = 1                       # optional, Process exit code: 0=success, 1=domain error, 2=usage error, 3=config error, 130=keyboard interrupt.
+
+ViolationList = list[Violation]
+# A list of Violation instances. Used throughout the system to aggregate all findings.
 
 class CliContext:
     """Mutable context object threaded through Click commands via @click.pass_context. Implemented as a dataclass (not Pydantic) since it is internal and mutable. Carries resolved config path and lazy-loaded config."""

@@ -80,8 +80,13 @@ class ChangelogEntry:
     detail: str = None                       # optional, Optional human-readable detail about the change.
 
 class LedgerError:
-    """Base exception for all Ledger registry errors. All custom exceptions inherit from this."""
-    message: str                             # required, Human-readable error message.
+    """Base error type for all Ledger domain errors. Carries one or more structured Violation instances plus an exit code for CLI surfacing. All subpackage-specific errors inherit from this. Raised by domain modules, caught by CLI and API error handlers."""
+    message: str                             # required, Top-level human-readable error summary.
+    violations: ViolationList                # required, length(len(value) >= 1), Complete list of all violations. Never truncated to just the first.
+    exit_code: int = 1                       # optional, Process exit code: 0=success, 1=domain error, 2=usage error, 3=config error, 130=keyboard interrupt.
+
+ViolationList = list[Violation]
+# A list of Violation instances. Used throughout the system to aggregate all findings.
 
 class LedgerNotInitializedError:
     """Raised when an operation requires an initialized .ledger/ directory but none exists. Inherits from LedgerError."""

@@ -145,32 +145,49 @@
       "kind": "struct",
       "fields": [
         {
-          "name": "violations",
-          "type_ref": "list",
+          "name": "message",
+          "type_ref": "str",
           "required": true,
           "default": "",
-          "description": "Non-empty list of Violation structs.",
+          "description": "Top-level human-readable error summary.",
+          "validators": []
+        },
+        {
+          "name": "violations",
+          "type_ref": "ViolationList",
+          "required": true,
+          "default": "",
+          "description": "Complete list of all violations. Never truncated to just the first.",
           "validators": [
             {
               "kind": "length",
-              "expression": "min=1",
-              "error_message": "LedgerError must contain at least one violation."
+              "expression": "len(value) >= 1",
+              "error_message": "LedgerError must carry at least one violation."
             }
           ]
         },
         {
           "name": "exit_code",
-          "type_ref": "ExitCode",
-          "required": true,
-          "default": "",
-          "description": "Exit code to use when surfacing this error to the terminal.",
+          "type_ref": "int",
+          "required": false,
+          "default": "1",
+          "description": "Process exit code: 0=success, 1=domain error, 2=usage error, 3=config error, 130=keyboard interrupt.",
           "validators": []
         }
       ],
       "item_type": "",
       "variants": [],
       "inner_types": [],
-      "description": "Domain error carrying one or more violations. Raised by domain modules, caught by the CLI group-level error handler."
+      "description": "Base error type for all Ledger domain errors. Carries one or more structured Violation instances plus an exit code for CLI surfacing. All subpackage-specific errors inherit from this. Raised by domain modules, caught by CLI and API error handlers."
+    },
+    {
+      "name": "ViolationList",
+      "kind": "list",
+      "fields": [],
+      "item_type": "Violation",
+      "variants": [],
+      "inner_types": [],
+      "description": "A list of Violation instances. Used throughout the system to aggregate all findings."
     },
     {
       "name": "CliContext",
