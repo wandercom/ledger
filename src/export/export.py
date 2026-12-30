@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 
 class ExportViolationSeverity(Enum):
+    CRITICAL = "CRITICAL"
     ERROR = "ERROR"
     WARNING = "WARNING"
     INFO = "INFO"
@@ -160,7 +161,10 @@ _VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 
 
 def _has_errors(violations: list[ExportViolation]) -> bool:
-    return any(v.severity == ExportViolationSeverity.ERROR for v in violations)
+    return any(
+        v.severity in (ExportViolationSeverity.ERROR, ExportViolationSeverity.CRITICAL)
+        for v in violations
+    )
 
 
 def _get_entries_or_error(propagation_table, tool_name, property_filter=None):
@@ -429,7 +433,9 @@ def export_sentinel(
     if _has_errors(violations):
         return ExportResultSentinel(output=None, violations=violations)
 
-    mappings.sort(key=lambda m: (m.severity, m.annotation_key, m.field_pattern))
+    mappings.sort(key=lambda m: (
+        m.severity.lower() != "critical", m.severity, m.annotation_key, m.field_pattern,
+    ))
     return ExportResultSentinel(
         output=SentinelExport(severity_mappings=mappings), violations=violations,
     )

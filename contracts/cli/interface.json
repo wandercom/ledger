@@ -81,9 +81,10 @@
       "fields": [],
       "item_type": "",
       "variants": [
-        "error",
+        "info",
         "warning",
-        "info"
+        "error",
+        "critical"
       ],
       "inner_types": [],
       "description": "Severity level for a validation violation."
@@ -791,7 +792,7 @@
       ],
       "postconditions": [
         "All violations are returned (not short-circuited at the first)",
-        "Exit code is 0 if no error-severity violations, 1 otherwise",
+        "Exit code is 1 for error or critical violations, 0 otherwise",
         "Structured violation list written to stdout"
       ],
       "idempotent": true,
@@ -880,7 +881,7 @@
         },
         {
           "name": "gate_violations",
-          "condition": "Migration gate checks produced error-severity violations",
+          "condition": "Migration gate checks produced error or critical violations",
           "error_type": "LedgerError",
           "error_data": {
             "exit_code": "1",
@@ -904,7 +905,7 @@
       "postconditions": [
         "A migration plan is created with a unique plan_id",
         "All gate violations are returned with severity levels",
-        "Exit code is 0 if no error-severity gate violations, 1 otherwise"
+        "Exit code is 1 for error or critical gate violations, 0 otherwise"
       ],
       "idempotent": true,
       "side_effects": [],
@@ -982,7 +983,7 @@
         },
         {
           "name": "outstanding_violations",
-          "condition": "The plan has unresolved error-severity gate violations",
+          "condition": "The plan has unresolved error or critical gate violations",
           "error_type": "LedgerError",
           "error_data": {
             "exit_code": "1",
@@ -1428,7 +1429,7 @@
       "preconditions": [],
       "postconditions": [
         "All violations are included in the output (none skipped)",
-        "Violations are grouped by severity: errors first, then warnings, then info",
+        "Violations and summary counts appear in descending severity order (critical, error, warning, info)",
         "Output includes a summary line with counts per severity"
       ],
       "idempotent": true,

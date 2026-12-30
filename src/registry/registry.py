@@ -27,6 +27,7 @@ class BackendType(str, Enum):
 
 
 class ViolationSeverity(str, Enum):
+    critical = "critical"
     error = "error"
     warning = "warning"
 
@@ -414,7 +415,10 @@ def validate_all(root: Path) -> ValidationResult:
         for schema in schemas:
             _check_schema_violations(bm.backend_id, schema, violations)
 
-    has_errors = any(v.severity == ViolationSeverity.error for v in violations)
+    has_errors = any(
+        v.severity in (ViolationSeverity.error, ViolationSeverity.critical)
+        for v in violations
+    )
     return ValidationResult(violations=violations, valid=not has_errors)
 
 
@@ -469,11 +473,8 @@ def _check_schema_violations(
                 req = requires_map[ann]
                 for required_ann in req["requires"]:
                     if required_ann not in ann_set:
-                        sev = (ViolationSeverity.warning
-                               if req["severity"] == "warning"
-                               else ViolationSeverity.error)
                         violations.append(Violation(
-                            severity=sev,
+                            severity=ViolationSeverity(req["severity"]),
                             rule="requires_unsatisfied",
                             backend_id=backend_id,
                             table=schema.table_name,

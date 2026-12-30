@@ -52,9 +52,10 @@ class MockPurpose(Enum):
 
 class Severity(Enum):
     """Severity level for a validation violation."""
-    error = "error"
-    warning = "warning"
     info = "info"
+    warning = "warning"
+    error = "error"
+    critical = "critical"
 
 class Violation:
     """A single validation violation with location, message, and severity."""
@@ -261,7 +262,7 @@ def cmd_schema_validate(
 
     Postconditions:
       - All violations are returned (not short-circuited at the first)
-      - Exit code is 0 if no error-severity violations, 1 otherwise
+      - Exit code is 1 for error or critical violations, 0 otherwise
       - Structured violation list written to stdout
 
     Errors:
@@ -292,7 +293,7 @@ def cmd_migrate_plan(
     Postconditions:
       - A migration plan is created with a unique plan_id
       - All gate violations are returned with severity levels
-      - Exit code is 0 if no error-severity gate violations, 1 otherwise
+      - Exit code is 1 for error or critical gate violations, 0 otherwise
 
     Errors:
       - file_not_found (LedgerError): The migration file path does not exist
@@ -304,7 +305,7 @@ def cmd_migrate_plan(
       - component_not_found (LedgerError): The component_id is not registered
           exit_code: 1
           code: COMPONENT_NOT_FOUND
-      - gate_violations (LedgerError): Migration gate checks produced error-severity violations
+      - gate_violations (LedgerError): Migration gate checks produced error or critical violations
           exit_code: 1
           code: GATE_VIOLATIONS
       - config_not_loaded (LedgerError): ledger.yaml not found or unparseable
@@ -340,7 +341,7 @@ def cmd_migrate_approve(
       - plan_already_approved (LedgerError): The plan has already been approved
           exit_code: 1
           code: PLAN_ALREADY_APPROVED
-      - outstanding_violations (LedgerError): The plan has unresolved error-severity gate violations
+      - outstanding_violations (LedgerError): The plan has unresolved error or critical gate violations
           exit_code: 1
           code: UNRESOLVED_VIOLATIONS
       - config_not_loaded (LedgerError): ledger.yaml not found or unparseable
@@ -511,7 +512,7 @@ def render_violations(
 
     Postconditions:
       - All violations are included in the output (none skipped)
-      - Violations are grouped by severity: errors first, then warnings, then info
+      - Violations and summary counts appear in descending severity order (critical, error, warning, info)
       - Output includes a summary line with counts per severity
 
     Side effects: none
