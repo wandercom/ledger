@@ -65,12 +65,15 @@ class OperationalError(Exception):
     """The driver lost the connection while reading the catalog."""
 
 
-def infer(columns):
+def infer(columns, *, second=None):
     driver = MagicMock()
     driver.Error = driver.OperationalError = OperationalError
     connection = driver.connect.return_value
     cursor = connection.cursor.return_value
-    cursor.fetchall.side_effect = [[("items",)], columns]
+    if second is None:
+        cursor.fetchall.side_effect = [[("items",)], columns]
+    else:
+        cursor.fetchall.side_effect = [[("items",), ("users",)], columns, second]
     with patch.dict(sys.modules, {"psycopg2": driver}):
         try:
             return inference.infer_schema(
@@ -162,4 +165,27 @@ def test_disconnected_query_reports_loss_without_adoption(review, tmp_path):
     original = snapshot(tmp_path)
     with pytest.raises(Exception, match="connection lost"):
         infer(OperationalError("connection lost during column query"))
+    assert snapshot(tmp_path) == original
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_two_tables_survive_review(marked, review):
+    draft = infer(CATALOGS["quoted"], second=CATALOGS["refresh"])
+    data = yaml.safe_load(inference.schema_to_yaml(draft, show_confidence=marked))
+    marker = {"_confidence": "draft"} if marked else {}
+    assert data["tables"] == [
+        {
+            "name": name,
+            "fields": [{**field, **marker} for field in FIELDS[catalog]],
+            **marker,
+        }
+        for name, catalog in [("items", "quoted"), ("users", "refresh")]
+    ]
+
+
+def test_second_table_disconnect_rejects_partial_draft(review, tmp_path):
+    original = snapshot(tmp_path)
+    loss = OperationalError("connection lost during column query")
+    with pytest.raises(Exception, match="connection lost"):
+        infer(CATALOGS["quoted"], second=loss)
     assert snapshot(tmp_path) == original
