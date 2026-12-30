@@ -1,3 +1,7 @@
+# The 2026-12-30 decision leaves the root package ledger specified in contracts/root unbuilt.
+# Neither the README nor any other tool uses it.
+# These are the acceptance tests for the root package if it is ever built.
+
 """
 Adversarial hidden acceptance tests for the Root component.
 These tests detect implementations that "teach to the test" by hardcoding
@@ -22,30 +26,32 @@ from migration import PlanStatus
 from registry import BackendType
 
 
-# Only the root facade is absent from the wheel. If it appears, its imports
-# must succeed just like the component imports above.
+ROOT_SKIP_REASON = "root package ledger not built (specified in contracts/root; not used by the README or by any other tool; decision of 2026-12-30)"
+
 ledger = None
 if find_spec("ledger") is not None:
     import ledger
-    from ledger import (
-        ApiProtocol,
-        BootstrapError,
-        ConfigProtocol,
-        ExportProtocol,
-        MigrationProtocol,
-        MockProtocol,
-        RegistryProtocol,
-        VersionInfo,
-        create_ledger,
-        get_version,
-        get_version_info,
-        resolve_config_path,
-        validate_import_graph,
-    )
+
+# A partial implementation must still run tests for each available export.
+ApiProtocol = getattr(ledger, "ApiProtocol", None)
+BootstrapError = getattr(ledger, "BootstrapError", None)
+ConfigProtocol = getattr(ledger, "ConfigProtocol", None)
+ExportProtocol = getattr(ledger, "ExportProtocol", None)
+MigrationProtocol = getattr(ledger, "MigrationProtocol", None)
+MockProtocol = getattr(ledger, "MockProtocol", None)
+RegistryProtocol = getattr(ledger, "RegistryProtocol", None)
+VersionInfo = getattr(ledger, "VersionInfo", None)
+create_ledger = getattr(ledger, "create_ledger", None)
+get_version = getattr(ledger, "get_version", None)
+get_version_info = getattr(ledger, "get_version_info", None)
+resolve_config_path = getattr(ledger, "resolve_config_path", None)
+validate_import_graph = getattr(ledger, "validate_import_graph", None)
 
 
 def requires_root(name):
-    return pytest.mark.skipif(ledger is None, reason=f"Missing {name}")
+    _, _, export = name.partition(".")
+    missing = ledger is None or (bool(export) and not hasattr(ledger, export))
+    return pytest.mark.skipif(missing, reason=f"{ROOT_SKIP_REASON} {name}")
 
 
 # ===========================================================================
@@ -570,8 +576,6 @@ class TestGoodhartCreateLedger:
                     ledger.version = "hacked"
                 with pytest.raises((AttributeError, TypeError, Exception)):
                     ledger.config = None
-            except BootstrapError:
-                pytest.skip("Could not bootstrap with mocks - skipping freeze test")
             finally:
                 os.unlink(f.name)
 
@@ -591,8 +595,6 @@ class TestGoodhartCreateLedger:
                 ledger = create_ledger(f.name)
                 with pytest.raises((AttributeError, TypeError, Exception)):
                     del ledger.version
-            except BootstrapError:
-                pytest.skip("Could not bootstrap with mocks - skipping freeze test")
             finally:
                 os.unlink(f.name)
 

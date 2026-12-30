@@ -1,3 +1,7 @@
+# The 2026-12-30 decision leaves the root package ledger specified in contracts/root unbuilt.
+# Neither the README nor any other tool uses it.
+# These are the acceptance tests for the root package if it is ever built.
+
 """
 Contract tests for the ledger root package.
 
@@ -23,30 +27,35 @@ from migration import PlanStatus
 from registry import BackendType
 
 
-# Only the root facade is absent from the wheel. If it appears, its imports
-# must succeed just like the component imports above.
+ROOT_SKIP_REASON = "root package ledger not built (specified in contracts/root; not used by the README or by any other tool; decision of 2026-12-30)"
+
 ledger = None
 if find_spec("ledger") is not None:
     import ledger
-    from ledger import (
-        ApiProtocol,
-        BootstrapError,
-        ConfigProtocol,
-        ExportProtocol,
-        MigrationProtocol,
-        MockProtocol,
-        RegistryProtocol,
-        VersionInfo,
-        create_ledger,
-        get_version,
-        get_version_info,
-        resolve_config_path,
-        validate_import_graph,
-    )
+
+# A partial implementation must still run tests for each available export.
+ApiProtocol = getattr(ledger, "ApiProtocol", None)
+BootstrapError = getattr(ledger, "BootstrapError", None)
+ConfigProtocol = getattr(ledger, "ConfigProtocol", None)
+ExportProtocol = getattr(ledger, "ExportProtocol", None)
+MigrationProtocol = getattr(ledger, "MigrationProtocol", None)
+MockProtocol = getattr(ledger, "MockProtocol", None)
+RegistryProtocol = getattr(ledger, "RegistryProtocol", None)
+VersionInfo = getattr(ledger, "VersionInfo", None)
+create_ledger = getattr(ledger, "create_ledger", None)
+get_version = getattr(ledger, "get_version", None)
+get_version_info = getattr(ledger, "get_version_info", None)
+resolve_config_path = getattr(ledger, "resolve_config_path", None)
+validate_import_graph = getattr(ledger, "validate_import_graph", None)
 
 
 def requires_root(name):
-    return pytest.mark.skipif(ledger is None, reason=f"Missing {name}")
+    _, _, export = name.partition(".")
+    missing = ledger is None or (bool(export) and not hasattr(ledger, export))
+    # A submodule can be importable without being re-exported by __init__.
+    if missing and name == "ledger.types" and hasattr(ledger, "__path__"):
+        missing = find_spec(name) is None
+    return pytest.mark.skipif(missing, reason=f"{ROOT_SKIP_REASON} {name}")
 
 
 # ===========================================================================
@@ -237,16 +246,12 @@ class TestCreateLedgerErrors:
     def test_annotation_collision(self, collision_config_path):
         """Raises BootstrapError when custom annotations collide with builtins."""
         error_cls = BootstrapError if BootstrapError is not None else LedgerError
-        try:
-            with pytest.raises((error_cls, Exception)) as exc_info:
-                create_ledger(collision_config_path)
-            exc = exc_info.value
-            if hasattr(exc, "violations"):
-                codes = [v.code if hasattr(v, "code") else str(v) for v in exc.violations]
-                assert any("collision" in c.lower() or "annotation" in c.lower() for c in codes)
-        except Exception:
-            # If the config happens to be valid (no actual collision), skip
-            pytest.skip("Collision not triggered with this config fixture")
+        with pytest.raises((error_cls, Exception)) as exc_info:
+            create_ledger(collision_config_path)
+        exc = exc_info.value
+        if hasattr(exc, "violations"):
+            codes = [v.code if hasattr(v, "code") else str(v) for v in exc.violations]
+            assert any("collision" in c.lower() or "annotation" in c.lower() for c in codes)
 
     def test_permission_denied(self, tmp_path):
         """Raises BootstrapError with permission_denied on insufficient filesystem permissions."""
@@ -340,12 +345,8 @@ class TestGetVersionInfo:
     def test_fallback_to_dev_version(self):
         """Falls back to '0.0.0-dev' when ledger package is not installed."""
         with patch("importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError("ledger")):
-            try:
-                result = get_version_info()
-                assert result.version == "0.0.0-dev"
-            except Exception:
-                # The function might import metadata differently
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version_info()
+            assert result.version == "0.0.0-dev"
 
 
 # ===========================================================================
@@ -364,21 +365,15 @@ class TestGetVersion:
     def test_fallback_to_dev(self):
         """get_version returns '0.0.0-dev' when package is not installed."""
         with patch("importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError("ledger")):
-            try:
-                result = get_version()
-                assert result == "0.0.0-dev"
-            except Exception:
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version()
+            assert result == "0.0.0-dev"
 
     def test_version_sourced_from_importlib(self):
         """__version__ is sourced from importlib.metadata, not hardcoded."""
         fake_version = "99.88.77"
         with patch("importlib.metadata.version", return_value=fake_version):
-            try:
-                result = get_version()
-                assert result == fake_version
-            except Exception:
-                pytest.skip("Cannot mock importlib.metadata.version at the expected location")
+            result = get_version()
+            assert result == fake_version
 
 
 # ===========================================================================
@@ -698,10 +693,9 @@ class TestPublicExports:
         """Every name documented in PublicExports is accessible from the ledger package."""
         assert hasattr(ledger, name), f"ledger.{name} is not accessible"
 
+    @requires_root("ledger.__all__")
     def test_all_exports_listed_in_dunder_all(self):
         """The ledger __all__ contains all expected public names."""
-        if not hasattr(ledger, "__all__"):
-            pytest.skip("ledger.__all__ not defined")
         all_set = set(ledger.__all__)
         for name in self.EXPECTED_EXPORTS:
             assert name in all_set, f"'{name}' missing from ledger.__all__"
@@ -716,10 +710,9 @@ class TestPublicExports:
                 # It should exist (basic sanity)
                 assert obj is not None or name == "__version__"
 
+    @requires_root("ledger.__all__")
     def test_create_ledger_is_sole_entry_point(self):
         """create_ledger is the sole public factory in __all__; no other 'create_*' or 'build_*' constructors."""
-        if not hasattr(ledger, "__all__"):
-            pytest.skip("ledger.__all__ not defined")
         factory_names = [n for n in ledger.__all__ if n.startswith("create_") or n.startswith("build_")]
         assert factory_names == ["create_ledger"], \
             f"Expected only create_ledger as factory, found: {factory_names}"
