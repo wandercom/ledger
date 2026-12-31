@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from export import (
+    BatonExport,
     ExportResultBaton,
     ExportViolationSeverity,
     PropagationEntry,
@@ -138,6 +139,41 @@ class InterruptedTable(list[PropagationEntry]):
         raise InterruptedRead
 
 
+class ConcurrentTable(list[PropagationEntry]):
+    def __init__(self, rows, gate):
+        super().__init__(rows)
+        self.gate = gate
+        self.read = False
+
+    def _wait_once(self):
+        # Retries and later assertions read the same list without a partner.
+        if not self.read:
+            self.gate.wait()
+            self.read = True
+
+    def __len__(self):
+        size = super().__len__()
+        if size == 0:  # Empty tables are rejected before iteration.
+            self._wait_once()
+        return size
+
+    def __iter__(self):
+        yield from super().__iter__()
+        self._wait_once()
+
+    def export(self, *, expect_output=False):
+        try:
+            result = export_baton(self)
+            assert self.read, "export returned without reading the table"
+            if expect_output:
+                assert result.output is not None, result.violations
+            return result
+        except BaseException:
+            # An early error in one caller must release the other caller.
+            self.gate.abort()
+            raise
+
+
 class Submission(NamedTuple):
     label: str
     table: dict[str, Column]
@@ -154,8 +190,10 @@ def _submit(label, table, action, gate=None):
         with pytest.raises(InterruptedRead):
             export_baton(InterruptedTable(rows))
     if gate is not None:
-        gate.wait()
-    result = export_baton(rows)
+        rows = ConcurrentTable(rows, gate)
+        result = rows.export()
+    else:
+        result = export_baton(rows)
     snapshot = result.model_copy(deep=True)
     retry = export_baton(rows[::-1] if action.kind == "reverse" else rows)
     return Submission(label, table, action, rows, result, snapshot, retry)
@@ -175,7 +213,7 @@ def submissions():
                 before = table.copy()
                 _edit(table, action)
                 if action.kind == "parallel":
-                    gate = Barrier(2, timeout=10)
+                    gate = Barrier(2)
                     left = pool.submit(_submit, label + " before", before, action, gate)
                     right = pool.submit(_submit, label + " after", table.copy(), action, gate)
                     history.extend((left.result(), right.result()))
@@ -188,6 +226,48 @@ def test_retries_preserve_each_snapshot(submissions):
     for case in submissions:
         assert case.rows == _entries(case.table, case.action), case.label
         assert case.result == case.snapshot == case.retry, case.label
+
+
+@pytest.mark.parametrize("overlap", [False, True], ids=["serial", "overlapping"])
+def test_custom_rules_stay_with_their_export(overlap, monkeypatch):
+    owners = ("a", "b")
+    gate = Barrier(2)
+
+    def entry(owner):
+        return PropagationEntry(
+            field_ref=f"{owner}.tag", annotation_key="custom", component_id=owner,
+            field_type="string", rule={
+                "owner": owner, "mock_generator": "faker.pystr", "tier": "PII",
+                "requires_masking": True, "canary_eligible": True,
+            },
+        )
+
+    snapshots = [export_baton([entry(owner)]).model_copy(deep=True) for owner in owners]
+
+    # Also overlap the calls after traversal, when both node lists are populated.
+    def build_output(**kwargs):
+        gate.wait()
+        return BatonExport(**kwargs)
+
+    if overlap:
+        monkeypatch.setattr("export.export.BatonExport", build_output)
+
+    def export(row):
+        if overlap:
+            return ConcurrentTable([row], gate).export(expect_output=True)
+        return export_baton([row])
+
+    with ThreadPoolExecutor(max_workers=2 if overlap else 1) as pool:
+        results = list(pool.map(export, [entry(owner) for owner in owners]))
+    for owner, result in zip(owners, results, strict=True):
+        assert result.output is not None
+        assert len(result.output.egress_nodes) == 1
+        node = result.output.egress_nodes[0]
+        assert node.owner == owner
+        assert node.mock_generator == "faker.pystr"
+        assert node.masked_fields == [f"{owner}.tag"]
+        assert node.canary_eligible_fields == [f"{owner}.tag"]
+    assert results == snapshots
 
 
 def test_masks_and_canaries_follow_column_edits(submissions):
@@ -229,6 +309,8 @@ def test_all_rule_problems_reported_before_output(submissions):
         result = case.snapshot
         errors = [v for v in result.violations if v.severity == ExportViolationSeverity.ERROR]
         assert (result.output is None) == bool(errors), case.label
+        # TestExportBaton requires errors for empty input, missing generators
+        # and non-string canaries, despite the milder severities in the interface.
         invalid = not case.rows
         for row in case.rows:
             problems = [key for key in ("owner", "mock_generator") if key not in row.rule]
